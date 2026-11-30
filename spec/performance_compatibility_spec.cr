@@ -134,12 +134,50 @@ describe LuckyRouter::CompiledMatcher do
     end
   end
 
-  it "allocates an independent params hash for each static match" do
+  it "provides fresh mutable copies of compiled params, including empty ones" do
     router = LuckyRouter::Matcher(Symbol).new
     router.add("get", "/fixed", :fixed)
+    router.add("get", "/users/:id", :user)
+    router.add("get", "/accounts/:account/users/:id/:view", :view)
     compiled = router.compile
-    compiled.match!("get", "/fixed").params["extra"] = "value"
-    compiled.match!("get", "/fixed").params.should be_empty
+
+    ["/fixed", "/users/7", "/accounts/42/users/7/full"].each do |path|
+      params = compiled.match!("get", path).params
+      original = router.match!("get", path).params
+      copy = params.to_h
+      copy.should eq(original)
+      copy["extra"] = "value"
+      copy["id"] = "changed"
+      params.to_h.should eq(original)
+      compiled.match!("get", path).params.should eq(original)
+    end
+  end
+
+  it "supports hash-style reads and preserves order for repeated names" do
+    router = LuckyRouter::Matcher(Symbol).new
+    router.add("get", "/inline/:id/:user/:id", :inline)
+    router.add("get", "/second/:id/:id/:user", :second)
+    router.add("get", "/overflow/:id/:user/:id/:view", :overflow)
+    compiled = router.compile
+
+    ["/inline/outer/user/inner", "/second/outer/inner/user", "/overflow/outer/user/inner/full"].each do |path|
+      live = router.match!("get", path).params
+      params = compiled.match!("get", path).params
+      params["id"].should eq("outer")
+      params["missing"]?.should be_nil
+      expect_raises(KeyError) { params["missing"] }
+      params.fetch("missing", "default").should eq("default")
+      params.fetch("missing") { |name| name }.should eq("missing")
+      params.has_key?("user").should be_true
+      params.has_key?("missing").should be_false
+      params.size.should eq(live.size)
+      params.empty?.should be_false
+      params.keys.should eq(live.keys)
+      params.values.should eq(live.values)
+      params.to_a.should eq(live.to_a)
+      params.hash.should eq(live.hash)
+    end
+    compiled.match!("get", "/inline/outer/user/inner").params.should eq({"user" => "user", "id" => "outer"})
   end
 end
 

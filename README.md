@@ -41,9 +41,9 @@ router.match_payload("delete", "/users/1") # :delete
 router.match_payload("get", "/missing")  # nil
 ```
 
-The existing `match` and `match!` APIs still return a separate mutable parameter
-hash for every successful request. Matching methods remain case-sensitive;
-registering a GET route also registers the existing lowercase `head` alias.
+The live matcher's `match` and `match!` return a separate mutable parameter hash
+for every successful request. Matching methods are case-sensitive. Registering
+a GET route also registers the lowercase `head` alias.
 
 ## Compiling registered routes
 
@@ -52,9 +52,17 @@ a compiled snapshot:
 
 ```crystal
 compiled = router.compile
-compiled.match!("delete", "/users/1").params # {"id" => "1"}
-compiled.match_payload("get", "/users")     # :index
+match = compiled.match!("delete", "/users/1")
+match.params["id"]        # "1"
+match.params["missing"]?  # nil
+match.params.to_h         # {"id" => "1"}
+compiled.match_payload("get", "/users") # :index
 ```
+
+Compiled lookups return a `CompiledMatch` with read-only `CompiledParams`.
+Parameters support hash-style lookup, `fetch`, and iteration. The first two
+captures fit in the result itself. Use `params.to_h` when an API requires a
+`Hash(String, String)` or you need a mutable copy.
 
 Snapshots index exact static paths, compress literal prefixes, and exclude
 dynamic siblings that cannot handle the requested method. They preserve route

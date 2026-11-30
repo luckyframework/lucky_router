@@ -5,3 +5,12 @@ struct LuckyRouter::Match(T)
   def initialize(@payload, @params)
   end
 end
+
+# A successful match against a compiled route snapshot.
+struct LuckyRouter::CompiledMatch(T)
+  getter payload : T
+  getter params : CompiledParams
+
+  def initialize(@payload, @params = CompiledParams.new)
+  end
+end

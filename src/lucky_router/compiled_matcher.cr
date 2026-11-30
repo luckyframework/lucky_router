@@ -38,16 +38,19 @@ class LuckyRouter::CompiledMatcher(T)
     end
   end
 
-  def match(method : String, path : String) : Match(T)?
+  def match(method : String, path : String) : CompiledMatch(T)?
     if routes = @static_routes
       if payload = routes[{method, path}]?
-        return Match(T).new(payload, Hash(String, String).new)
+        return CompiledMatch(T).new(payload)
       end
     end
-    @root.find_path_match(path, 0, method)
+    captures = Captures.new
+    if payload = @root.find_path_match(path, 0, method, pointerof(captures))
+      CompiledMatch(T).new(payload, captures.params)
+    end
   end
 
-  def match!(method : String, path : String) : Match(T)
+  def match!(method : String, path : String) : CompiledMatch(T)
     match(method, path) || raise "No matching route found for: #{path}"
   end
 
@@ -58,6 +61,17 @@ class LuckyRouter::CompiledMatcher(T)
       end
     end
     @root.find_path_payload(path, 0, method)
+  end
+
+  # A stack buffer shared by the recursive walk. Only a successful branch
+  # writes captures, so a failed lookup leaves no bindings to undo.
+  private struct Captures
+    getter params = CompiledParams.new
+    property capacity = 0
+
+    def record(name : String, value : String) : Nil
+      @params.record(name, value, @capacity)
+    end
   end
 
   private class Node(T)
@@ -108,7 +122,8 @@ class LuckyRouter::CompiledMatcher(T)
     end
 
     {% for captures in [true, false] %}
-      def {{ captures ? "find_path_match".id : "find_path_payload".id }}(path : String, offset : Int32, method : String, segment_data : Tuple(PathSegment, Int32, Bool)? = nil) : {{ captures ? "Match(T)?".id : "T?".id }}
+      {% walk = captures ? "find_path_match".id : "find_path_payload".id %}
+      def {{ walk }}(path : String, offset : Int32, method : String, {% if captures %}bindings : Pointer(Captures), {% end %}segment_data : Tuple(PathSegment, Int32, Bool)? = nil) : T?
         if prefix = @prefix
           prefix.each do |literal|
             return nil if offset >= path.bytesize
@@ -122,10 +137,9 @@ class LuckyRouter::CompiledMatcher(T)
         if offset >= path.bytesize
           payload = @payloads[method]?
           {% if captures %}
-            return payload ? Match(T).new(payload, Hash(String, String).new(initial_capacity: @capture_capacity)) : nil
-          {% else %}
-            return payload ? payload : nil
+            bindings.value.capacity = @capture_capacity if payload
           {% end %}
+          return payload ? payload : nil
         end
 
         segment, next_offset, encoded = segment_data || PathSegment.read(path, offset)
@@ -134,7 +148,7 @@ class LuckyRouter::CompiledMatcher(T)
           decoded = LuckerRouter::PathReader.decode_range(path, offset, segment.length) if encoded
           static = decoded ? statics[decoded]? : statics[segment]?
           if static
-            if result = static.{{ captures ? "find_path_match".id : "find_path_payload".id }}(path, next_offset, method)
+            if result = static.{{ walk }}(path, next_offset, method{% if captures %}, bindings{% end %})
               return result
             end
           end
@@ -142,9 +156,9 @@ class LuckyRouter::CompiledMatcher(T)
         if dynamics = @dynamics.try(&.[method]?)
           child_data = dynamics.size > 1 && next_offset < path.bytesize ? PathSegment.read(path, next_offset) : nil
           dynamics.each do |name, dynamic|
-            if result = dynamic.{{ captures ? "find_path_match".id : "find_path_payload".id }}(path, next_offset, method, child_data)
+            if result = dynamic.{{ walk }}(path, next_offset, method, {% if captures %}bindings, {% end %}child_data)
               {% if captures %}
-                result.params[name] = decoded || (encoded ? LuckerRouter::PathReader.decode_range(path, offset, segment.length) : segment.value)
+                bindings.value.record(name, decoded || (encoded ? LuckerRouter::PathReader.decode_range(path, offset, segment.length) : segment.value))
               {% end %}
               return result
             end
@@ -154,12 +168,10 @@ class LuckyRouter::CompiledMatcher(T)
           payload = glob[1][method]?
           if payload
             {% if captures %}
-              params = Hash(String, String).new(initial_capacity: glob[2])
-              params[glob[0]] = PathSegment.glob_value(path, offset)
-              return Match(T).new(payload, params)
-            {% else %}
-              return payload
+              bindings.value.capacity = glob[2]
+              bindings.value.record(glob[0], PathSegment.glob_value(path, offset))
             {% end %}
+            return payload
           end
         end
         nil
