@@ -131,7 +131,7 @@ class LuckyRouter::CompiledMatcher(T)
     end
 
     private def capture_layout(slots : Array(Slot)) : Layout?
-      return nil if slots.size <= 2
+      return if slots.size <= 2
 
       layout = Layout.new(initial_capacity: slots.size > 8 ? slots.size : 0)
       slots.reverse_each { |name, index| layout[name] = index }
@@ -145,11 +145,11 @@ class LuckyRouter::CompiledMatcher(T)
     # A wide group can choose candidates by the next literal when every
     # branch requires one. Keep the original priority within each bucket.
     private def index_dynamic_prefixes(siblings : Array(Tuple(Slot, Node(T)))) : Hash(String, Array(Tuple(Slot, Node(T))))?
-      return nil if siblings.size < 8
+      return if siblings.size < 8
 
       index = Hash(String, Array(Tuple(Slot, Node(T)))).new
       siblings.each do |branch|
-        return nil unless literal = branch[1].first_literal
+        return unless literal = branch[1].first_literal
         (index[literal] ||= [] of Tuple(Slot, Node(T))) << branch
       end
       index if index.size > 1

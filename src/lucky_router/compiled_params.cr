@@ -24,7 +24,7 @@ struct LuckyRouter::CompiledParams
       if slot = layout[name]?
         return values[slot]
       end
-      return nil
+      return
     end
     if (first = @first) && first[0] == name
       return first[1]
