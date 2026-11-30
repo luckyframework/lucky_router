@@ -134,6 +134,26 @@ describe LuckyRouter::CompiledMatcher do
     end
   end
 
+  it "indexes wide named sibling groups while preserving decoded prefix and glob fallback" do
+    router = LuckyRouter::Matcher(Symbol).new
+    8.times { |i| router.add("get", "/:capture#{i}/end#{i}", :numbered) }
+    router.add("get", "/:first/shared", :first)
+    router.add("get", "/:second/shared/:tail", :second)
+    router.add("get", "/:encoded/a%2Fb/done", :encoded)
+    router.add("get", "/*:rest", :glob)
+    router.add("post", "/:capture7/end7", :post)
+    compiled = router.compile
+
+    ["/value/end7", "/value/shared", "/value/shared/tail", "/value/a%2fb/done", "/value/miss", "/value", "/value/%/"].each do |path|
+      ["get", "head", "post", "delete"].each do |method|
+        expected = router.match(method, path)
+        actual = compiled.match(method, path)
+        {actual.try(&.payload), actual.try(&.params)}.should eq({expected.try(&.payload), expected.try(&.params)})
+        compiled.match_payload(method, path).should eq(expected.try(&.payload))
+      end
+    end
+  end
+
   it "provides fresh mutable copies of compiled params, including empty ones" do
     router = LuckyRouter::Matcher(Symbol).new
     router.add("get", "/fixed", :fixed)
@@ -237,9 +257,12 @@ describe "compiled capture capacity" do
     path = "/many/" + (1..80).map { |i| "v#{i}" }.join('/')
     router.add("get", route, :many)
     router.add("get", "/repeat/:id/:id/*:id", :repeated)
+    router.add("get", "/glob/:id/:group/:id/*:rest", :glob)
     compiled = router.compile
     compiled.match!("get", path).params.should eq(router.match!("get", path).params)
     compiled.match!("get", "/repeat/first/second/third/fourth").params.should eq({"id" => "first"})
+    glob_path = "/glob/first/group/second/a%2Fb/c"
+    compiled.match!("get", glob_path).params.to_a.should eq(router.match!("get", glob_path).params.to_a)
   end
 end
 

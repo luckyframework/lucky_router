@@ -6,11 +6,25 @@ struct LuckyRouter::CompiledParams
 
   @first : Pair?
   @second : Pair?
-  @overflow : Hash(String, String)?
+  @indexed : Tuple(Hash(String, Int32), Array(String))?
+
+  def initialize
+  end
+
+  # The layout belongs to the compiled route. Only the values are request-local.
+  protected def initialize(layout : Hash(String, Int32)?)
+    if layout
+      @indexed = {layout, Array(String).new(layout.size, "")}
+    end
+  end
 
   def []?(name) : String?
-    if overflow = @overflow
-      return overflow[name]?
+    if indexed = @indexed
+      layout, values = indexed
+      if slot = layout[name]?
+        return values[slot]
+      end
+      return nil
     end
     if (first = @first) && first[0] == name
       return first[1]
@@ -38,8 +52,8 @@ struct LuckyRouter::CompiledParams
   end
 
   def size : Int32
-    if overflow = @overflow
-      return overflow.size
+    if indexed = @indexed
+      return indexed[0].size
     end
     @second ? 2 : (@first ? 1 : 0)
   end
@@ -49,8 +63,9 @@ struct LuckyRouter::CompiledParams
   end
 
   def each(& : Pair ->) : Nil
-    if overflow = @overflow
-      overflow.each { |pair| yield pair }
+    if indexed = @indexed
+      layout, values = indexed
+      layout.each { |name, slot| yield({name, values[slot]}) }
     else
       if first = @first
         yield first
@@ -70,11 +85,10 @@ struct LuckyRouter::CompiledParams
   end
 
   def to_h : Hash(String, String)
-    if overflow = @overflow
-      overflow.dup
-    else
-      super
-    end
+    capacity = size
+    params = Hash(String, String).new(initial_capacity: capacity > 8 ? capacity : 0)
+    each { |name, value| params[name] = value }
+    params
   end
 
   def ==(other : CompiledParams | Hash) : Bool
@@ -88,19 +102,12 @@ struct LuckyRouter::CompiledParams
 
   # Called only while unwinding a successful match. An outer capture with a
   # repeated name replaces the value in place, just as Hash#[]= does.
-  protected def record(name : String, value : String, capacity : Int32) : Nil
-    if overflow = @overflow
-      overflow[name] = value
+  protected def record(slot : Tuple(String, Int32), value : String) : Nil
+    name, index = slot
+    if indexed = @indexed
+      indexed[1][index] = value
     elsif (first = @first) && first[0] != name
-      if (second = @second) && second[0] != name
-        overflow = Hash(String, String).new(initial_capacity: capacity)
-        overflow[first[0]] = first[1]
-        overflow[second[0]] = second[1]
-        overflow[name] = value
-        @overflow = overflow
-      else
-        @second = {name, value}
-      end
+      @second = {name, value}
     else
       @first = {name, value}
     end

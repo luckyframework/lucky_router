@@ -60,9 +60,10 @@ compiled.match_payload("get", "/users") # :index
 ```
 
 Compiled lookups return a `CompiledMatch` with read-only `CompiledParams`.
-Parameters support hash-style lookup, `fetch`, and iteration. The first two
-captures fit in the result itself. Use `params.to_h` when an API requires a
-`Hash(String, String)` or you need a mutable copy.
+Parameters support hash-style lookup, `fetch`, and iteration. Up to two
+captures fit in the result itself. Larger sets share the compiled route's
+name index. Use `params.to_h` when an API requires a `Hash(String, String)`
+or you need a mutable copy.
 
 Snapshots index exact static paths, compress literal prefixes, and exclude
 dynamic siblings that cannot handle the requested method. They preserve route

@@ -44,9 +44,11 @@ class LuckyRouter::CompiledMatcher(T)
         return CompiledMatch(T).new(payload)
       end
     end
-    captures = Captures.new
+    # A successful terminal initializes the buffer before captures are
+    # recorded while unwinding. A miss never needs to initialize it.
+    captures = uninitialized CompiledParams
     if payload = @root.find_path_match(path, 0, method, pointerof(captures))
-      CompiledMatch(T).new(payload, captures.params)
+      CompiledMatch(T).new(payload, captures)
     end
   end
 
@@ -63,30 +65,21 @@ class LuckyRouter::CompiledMatcher(T)
     @root.find_path_payload(path, 0, method)
   end
 
-  # A stack buffer shared by the recursive walk. Only a successful branch
-  # writes captures, so a failed lookup leaves no bindings to undo.
-  private struct Captures
-    getter params = CompiledParams.new
-    property capacity = 0
-
-    def record(name : String, value : String) : Nil
-      @params.record(name, value, @capacity)
-    end
-  end
-
   private class Node(T)
+    alias Slot = Tuple(String, Int32)
+    alias Layout = Hash(String, Int32)
+
     @prefix : Array(String)?
     @statics : Hash(String, Node(T))?
-    @dynamics : Hash(String, Array(Tuple(String, Node(T))))?
-    @glob : Tuple(String, Hash(String, T), Int32)?
+    @dynamics : Hash(String, Array(Tuple(Slot, Node(T))))?
+    @dynamic_indexes : Hash(String, Hash(String, Array(Tuple(Slot, Node(T)))))?
+    @glob : Tuple(Slot, Hash(String, T), Layout?)?
     @payloads : Hash(String, T)
-    @capture_capacity : Int32
+    @capture_layout : Layout?
+    @has_children : Bool
     getter methods : Array(String)
 
-    def initialize(fragment : Fragment(T), capture_names = [] of String)
-      # Small Hashes grow from four entries; reserving the minimum eight
-      # entries would waste memory for the common one/two-capture case.
-      @capture_capacity = capture_names.size > 8 ? capture_names.size : 0
+    def initialize(fragment : Fragment(T), capture_slots = [] of Slot)
       # Collapse runs with no terminal, dynamic sibling, or glob. Such nodes
       # cannot affect precedence, and literal comparisons replace hash probes.
       while fragment.method_to_payload.empty? && fragment.dynamic_parts.empty? && fragment.glob_part.nil? && fragment.static_parts.size == 1
@@ -95,35 +88,76 @@ class LuckyRouter::CompiledMatcher(T)
         fragment = prefix_child
       end
       @payloads = fragment.method_to_payload.dup
+      @capture_layout = capture_layout(capture_slots) unless @payloads.empty?
       @methods = @payloads.keys
       fragment.static_parts.each do |literal, child|
-        node = Node(T).new(child, capture_names)
+        node = Node(T).new(child, capture_slots)
         (@statics ||= Hash(String, Node(T)).new)[literal] = node
         @methods.concat(node.methods)
       end
       fragment.dynamic_parts.each do |child|
-        name = child.path_part.name
-        names = capture_names.includes?(name) ? capture_names : capture_names + [name]
-        node = Node(T).new(child, names)
+        slots, slot = add_capture(capture_slots, child.path_part.name)
+        node = Node(T).new(child, slots)
         node.methods.each do |method|
-          siblings = (@dynamics ||= Hash(String, Array(Tuple(String, Node(T)))).new)
-          (siblings[method] ||= [] of Tuple(String, Node(T))) << {child.path_part.name, node}
+          siblings = (@dynamics ||= Hash(String, Array(Tuple(Slot, Node(T)))).new)
+          (siblings[method] ||= [] of Tuple(Slot, Node(T))) << {slot, node}
         end
         @methods.concat(node.methods)
       end
+      if dynamics = @dynamics
+        dynamics.each do |method, siblings|
+          if index = index_dynamic_prefixes(siblings)
+            (@dynamic_indexes ||= Hash(String, Hash(String, Array(Tuple(Slot, Node(T))))).new)[method] = index
+          end
+        end
+      end
       if glob = fragment.glob_part
-        name = glob.path_part.name
-        capacity = capture_names.size + (capture_names.includes?(name) ? 0 : 1)
-        capacity = 0 if capacity <= 8
-        @glob = {name, glob.method_to_payload.dup, capacity}
+        slots, slot = add_capture(capture_slots, glob.path_part.name)
+        @glob = {slot, glob.method_to_payload.dup, capture_layout(slots)}
         @methods.concat(glob.method_to_payload.keys)
       end
+      @has_children = !(@statics.nil? && @dynamics.nil? && @glob.nil?)
       @methods.uniq!
+    end
+
+    # Slot indices stay stable as we move repeated names to the end. Reversing
+    # this order at the terminal gives the same iteration order as unwinding.
+    private def add_capture(capture_slots : Array(Slot), name : String) : {Array(Slot), Slot}
+      slots = capture_slots.dup
+      previous = slots.index { |slot| slot[0] == name }
+      slot = previous ? slots.delete_at(previous) : {name, slots.size}
+      slots << slot
+      {slots, slot}
+    end
+
+    private def capture_layout(slots : Array(Slot)) : Layout?
+      return nil if slots.size <= 2
+
+      layout = Layout.new(initial_capacity: slots.size > 8 ? slots.size : 0)
+      slots.reverse_each { |name, index| layout[name] = index }
+      layout
+    end
+
+    protected def first_literal : String?
+      @prefix.try(&.first?)
+    end
+
+    # A wide group can choose candidates by the next literal when every
+    # branch requires one. Keep the original priority within each bucket.
+    private def index_dynamic_prefixes(siblings : Array(Tuple(Slot, Node(T)))) : Hash(String, Array(Tuple(Slot, Node(T))))?
+      return nil if siblings.size < 8
+
+      index = Hash(String, Array(Tuple(Slot, Node(T)))).new
+      siblings.each do |branch|
+        return nil unless literal = branch[1].first_literal
+        (index[literal] ||= [] of Tuple(Slot, Node(T))) << branch
+      end
+      index if index.size > 1
     end
 
     {% for captures in [true, false] %}
       {% walk = captures ? "find_path_match".id : "find_path_payload".id %}
-      def {{ walk }}(path : String, offset : Int32, method : String, {% if captures %}bindings : Pointer(Captures), {% end %}segment_data : Tuple(PathSegment, Int32, Bool)? = nil) : T?
+      def {{ walk }}(path : String, offset : Int32, method : String, {% if captures %}bindings : Pointer(CompiledParams), {% end %}segment_data : Tuple(PathSegment, Int32, Bool)? = nil) : T?
         if prefix = @prefix
           prefix.each do |literal|
             return nil if offset >= path.bytesize
@@ -137,10 +171,12 @@ class LuckyRouter::CompiledMatcher(T)
         if offset >= path.bytesize
           payload = @payloads[method]?
           {% if captures %}
-            bindings.value.capacity = @capture_capacity if payload
+            bindings.value = CompiledParams.new(@capture_layout) if payload
           {% end %}
           return payload ? payload : nil
         end
+
+        return nil unless @has_children
 
         segment, next_offset, encoded = segment_data || PathSegment.read(path, offset)
         decoded = nil
@@ -154,13 +190,24 @@ class LuckyRouter::CompiledMatcher(T)
           end
         end
         if dynamics = @dynamics.try(&.[method]?)
-          child_data = dynamics.size > 1 && next_offset < path.bytesize ? PathSegment.read(path, next_offset) : nil
-          dynamics.each do |name, dynamic|
-            if result = dynamic.{{ walk }}(path, next_offset, method, {% if captures %}bindings, {% end %}child_data)
-              {% if captures %}
-                bindings.value.record(name, decoded || (encoded ? LuckerRouter::PathReader.decode_range(path, offset, segment.length) : segment.value))
-              {% end %}
-              return result
+          if dynamics.size > 1
+            child_data = PathSegment.read(path, next_offset) if next_offset < path.bytesize
+            if index = @dynamic_indexes.try(&.[method]?)
+              dynamics = if child_data
+                           suffix = child_data[0]
+                           key = child_data[2] ? LuckerRouter::PathReader.decode_range(path, suffix.offset, suffix.length) : suffix
+                           index[key]?
+                         end
+            end
+          end
+          if dynamics
+            dynamics.each do |slot, dynamic|
+              if result = dynamic.{{ walk }}(path, next_offset, method, {% if captures %}bindings, {% end %}child_data)
+                {% if captures %}
+                  bindings.value.record(slot, decoded || (encoded ? LuckerRouter::PathReader.decode_range(path, offset, segment.length) : segment.value))
+                {% end %}
+                return result
+              end
             end
           end
         end
@@ -168,7 +215,7 @@ class LuckyRouter::CompiledMatcher(T)
           payload = glob[1][method]?
           if payload
             {% if captures %}
-              bindings.value.capacity = glob[2]
+              bindings.value = CompiledParams.new(glob[2])
               bindings.value.record(glob[0], PathSegment.glob_value(path, offset))
             {% end %}
             return payload
