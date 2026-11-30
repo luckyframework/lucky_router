@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="generator" content="Crystal Docs 1.21.0">
+<meta name="crystal_docs.project_version" content="main">
+<meta name="crystal_docs.project_name" content="lucky_router">
+
+
+
+<link href="../css/style.css" rel="stylesheet" type="text/css" />
+<script type="text/javascript" src="../js/doc.js"></script>
+
+  <meta name="repository-name" content="lucky_router">
+  <title>LuckyRouter::CompiledParams - lucky_router main</title>
+  <script type="text/javascript">
+    CrystalDocs.base_path = "../";
+  </script>
+</head>
+<body>
+
+<svg class="hidden">
+  <symbol id="octicon-link" viewBox="0 0 16 16">
+    <path fill="currentColor" fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path>
+  </symbol>
+</svg>
+<input type="checkbox" id="sidebar-btn">
+<label for="sidebar-btn" id="sidebar-btn-label">
+  <svg class="open" xmlns="http://www.w3.org/2000/svg" height="2em" width="2em" viewBox="0 0 512 512"><title>Open Sidebar</title><path fill="currentColor" d="M80 96v64h352V96H80zm0 112v64h352v-64H80zm0 112v64h352v-64H80z"></path></svg>
+  <svg class="close" xmlns="http://www.w3.org/2000/svg" width="2em" height="2em" viewBox="0 0 512 512"><title>Close Sidebar</title><path fill="currentColor" d="m118.6 73.4-45.2 45.2L210.7 256 73.4 393.4l45.2 45.2L256 301.3l137.4 137.3 45.2-45.2L301.3 256l137.3-137.4-45.2-45.2L256 210.7Z"></path></svg>
+</label>
+<div class="sidebar">
+  <div class="sidebar-header">
+    <div class="search-box">
+      <input type="search" class="search-input" placeholder="Search..." spellcheck="false" aria-label="Search">
+    </div>
+
+    <div class="project-summary">
+      <h1 class="project-name">
+        <a href="../index.html">
+          lucky_router
+        </a>
+      </h1>
+
+      <span class="project-version">
+        main
+      </span>
+    </div>
+  </div>
+
+  <div class="search-results hidden">
+    <ul class="search-list"></ul>
+  </div>
+
+  <div class="types-list">
+    <ul>
+  
+  <li class="parent " data-id="lucky_router/LuckerRouter" data-name="luckerrouter">
+      <a href="../LuckerRouter.html">LuckerRouter</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckerRouter/PathReader" data-name="luckerrouter::pathreader">
+      <a href="../LuckerRouter/PathReader.html">PathReader</a>
+      
+    </li>
+  
+</ul>
+
+      
+    </li>
+  
+  <li class="parent open current" data-id="lucky_router/LuckyRouter" data-name="luckyrouter">
+      <a href="../LuckyRouter.html">LuckyRouter</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
+      <a href="../LuckyRouter/CompiledMatch.html">CompiledMatch</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatcher" data-name="luckyrouter::compiledmatcher(t)">
+      <a href="../LuckyRouter/CompiledMatcher.html">CompiledMatcher</a>
+      
+    </li>
+  
+  <li class="parent open current" data-id="lucky_router/LuckyRouter/CompiledParams" data-name="luckyrouter::compiledparams">
+      <a href="../LuckyRouter/CompiledParams.html">CompiledParams</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledParams/Pair" data-name="luckyrouter::compiledparams::pair">
+      <a href="../LuckyRouter/CompiledParams/Pair.html">Pair</a>
+      
+    </li>
+  
+</ul>
+
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/DuplicateRouteError" data-name="luckyrouter::duplicaterouteerror">
+      <a href="../LuckyRouter/DuplicateRouteError.html">DuplicateRouteError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/Fragment" data-name="luckyrouter::fragment(t)">
+      <a href="../LuckyRouter/Fragment.html">Fragment</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/InvalidGlobError" data-name="luckyrouter::invalidgloberror">
+      <a href="../LuckyRouter/InvalidGlobError.html">InvalidGlobError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/InvalidPathError" data-name="luckyrouter::invalidpatherror">
+      <a href="../LuckyRouter/InvalidPathError.html">InvalidPathError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/LuckyRouterError" data-name="luckyrouter::luckyroutererror">
+      <a href="../LuckyRouter/LuckyRouterError.html">LuckyRouterError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/Match" data-name="luckyrouter::match(t)">
+      <a href="../LuckyRouter/Match.html">Match</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/Matcher" data-name="luckyrouter::matcher(t)">
+      <a href="../LuckyRouter/Matcher.html">Matcher</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/NoMatch" data-name="luckyrouter::nomatch">
+      <a href="../LuckyRouter/NoMatch.html">NoMatch</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/PathNormalizer" data-name="luckyrouter::pathnormalizer">
+      <a href="../LuckyRouter/PathNormalizer.html">PathNormalizer</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/PathPart" data-name="luckyrouter::pathpart">
+      <a href="../LuckyRouter/PathPart.html">PathPart</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/PathSegment" data-name="luckyrouter::pathsegment">
+      <a href="../LuckyRouter/PathSegment.html">PathSegment</a>
+      
+    </li>
+  
+</ul>
+
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/String" data-name="string">
+      <a href="../String.html">String</a>
+      
+    </li>
+  
+</ul>
+
+  </div>
+</div>
+
+
+<div class="main-content">
+<h1 class="type-name">
+
+  <span class="kind">
+    struct
+  </span> LuckyRouter::<wbr>CompiledParams
+
+</h1>
+
+
+  <ul class="superclass-hierarchy"><li class="superclass"><a href="../LuckyRouter/CompiledParams.html">LuckyRouter::CompiledParams</a></li><li class="superclass">Struct</li><li class="superclass">Value</li><li class="superclass">Object</li></ul>
+
+
+
+
+  <h2>
+    <a id="overview" class="anchor" href="#overview">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Overview
+  </h2>
+
+  <p>Read-only path parameters from a compiled match, in the same iteration order
+as a live match's hash. Use #to_h to obtain an independently mutable copy.</p>
+
+
+
+
+
+
+
+  <h2>
+    <a id="included-modules" class="anchor" href="#included-modules">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Included Modules
+  </h2>
+  <ul class="other-types-list">
+    
+      <li class="other-type">Enumerable({<a href="../String.html">String</a>, <a href="../String.html">String</a>})</li>
+    
+  </ul>
+
+
+
+
+
+
+
+
+
+
+  <h2>
+    <a id="defined-in" class="anchor" href="#defined-in">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Defined in:
+  </h2>
+  
+    
+      <a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L3" target="_blank">
+        lucky_router/compiled_params.cr
+      </a>
+    
+    <br/>
+  
+
+
+
+
+
+  
+  <h2>
+    <a id="constructors" class="anchor" href="#constructors">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Constructors
+  </h2>
+  <ul class="list-summary">
+    
+      <li class="entry-summary">
+        <a href="#new-class-method" class="signature"><strong>.new</strong></a>
+        
+      </li>
+    
+  </ul>
+
+
+  
+
+  
+
+  
+  <h2>
+    <a id="instance-method-summary" class="anchor" href="#instance-method-summary">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Instance Method Summary
+  </h2>
+  <ul class="list-summary">
+    
+      <li class="entry-summary">
+        <a href="#%3D%3D%28other%3ACompiledParams%7CHash%29%3ABool-instance-method" class="signature"><strong>#==</strong>(other : CompiledParams | Hash) : Bool</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#%5B%5D%28name%29%3AString-instance-method" class="signature"><strong>#[]</strong>(name) : String</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#%5B%5D%3F%28name%29%3AString%7CNil-instance-method" class="signature"><strong>#[]?</strong>(name) : String | Nil</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#each%28%26%3APair-%3E%29%3ANil-instance-method" class="signature"><strong>#each</strong>(& : Pair -> ) : Nil</a>
+        
+          <div class="summary"><p>Must yield this collection's elements to the block.</p></div>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#empty%3F%3ABool-instance-method" class="signature"><strong>#empty?</strong> : Bool</a>
+        
+          <div class="summary"><p>Returns <code>true</code> if <code>self</code> does not contain any element.</p></div>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#fetch%28name%2Cdefault%29-instance-method" class="signature"><strong>#fetch</strong>(name, default)</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#fetch%28name%2C%26%29-instance-method" class="signature"><strong>#fetch</strong>(name, &)</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#has_key%3F%28name%29%3ABool-instance-method" class="signature"><strong>#has_key?</strong>(name) : Bool</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#hash%28hasher%29-instance-method" class="signature"><strong>#hash</strong>(hasher)</a>
+        
+          <div class="summary"><p>See <code>Object#hash(hasher)</code></p></div>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#keys%3AArray%28String%29-instance-method" class="signature"><strong>#keys</strong> : Array(String)</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#size%3AInt32-instance-method" class="signature"><strong>#size</strong> : Int32</a>
+        
+          <div class="summary"><p>Returns the number of elements in the collection.</p></div>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#to_h%3AHash%28String%2CString%29-instance-method" class="signature"><strong>#to_h</strong> : Hash(String, String)</a>
+        
+          <div class="summary"><p>Creates a <code>Hash</code> out of an Enumerable where each element is a 2 element structure (for instance a <code>Tuple</code> or an <code>Array</code>).</p></div>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#values%3AArray%28String%29-instance-method" class="signature"><strong>#values</strong> : Array(String)</a>
+        
+      </li>
+    
+  </ul>
+
+
+
+  <div class="methods-inherited">
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+  </div>
+
+  
+  <h2>
+    <a id="constructor-detail" class="anchor" href="#constructor-detail">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Constructor Detail
+  </h2>
+  
+    <div class="entry-detail" id="new-class-method">
+      <div class="signature">
+        
+        def self.<strong>new</strong>
+
+        <a class="method-permalink" href="#new-class-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L11" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+
+
+  
+
+  
+
+  
+  <h2>
+    <a id="instance-method-detail" class="anchor" href="#instance-method-detail">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Instance Method Detail
+  </h2>
+  
+    <div class="entry-detail" id="==(other:CompiledParams|Hash):Bool-instance-method">
+      <div class="signature">
+        
+        def <strong>==</strong>(other : <a href="../LuckyRouter/CompiledParams.html">CompiledParams</a> | Hash) : Bool
+
+        <a class="method-permalink" href="#%3D%3D%28other%3ACompiledParams%7CHash%29%3ABool-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L94" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="[](name):String-instance-method">
+      <div class="signature">
+        
+        def <strong>[]</strong>(name) : <a href="../String.html">String</a>
+
+        <a class="method-permalink" href="#%5B%5D%28name%29%3AString-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L38" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="[]?(name):String|Nil-instance-method">
+      <div class="signature">
+        
+        def <strong>[]?</strong>(name) : <a href="../String.html">String</a> | Nil
+
+        <a class="method-permalink" href="#%5B%5D%3F%28name%29%3AString%7CNil-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L21" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="each(&amp;:Pair-&gt;):Nil-instance-method">
+      <div class="signature">
+        
+        def <strong>each</strong>(& : <a href="../LuckyRouter/CompiledParams/Pair.html">Pair</a> -> ) : Nil
+
+        <a class="method-permalink" href="#each%28%26%3APair-%3E%29%3ANil-instance-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+            <div class="doc-inherited">
+              Description copied from module Enumerable({<a href="../String.html">String</a>, <a href="../String.html">String</a>})
+            </div>
+          
+          <p>Must yield this collection's elements to the block.</p>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L65" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="empty?:Bool-instance-method">
+      <div class="signature">
+        
+        def <strong>empty?</strong> : Bool
+
+        <a class="method-permalink" href="#empty%3F%3ABool-instance-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+            <div class="doc-inherited">
+              Description copied from module Enumerable({<a href="../String.html">String</a>, <a href="../String.html">String</a>})
+            </div>
+          
+          <p>Returns <code>true</code> if <code>self</code> does not contain any element.</p>
+<pre><code class="language-crystal">(<span class="o">[]</span> <span class="k">of</span> <span class="t">Int32</span>).empty? <span class="c"># =&gt; true</span>
+([<span class="n">1</span>]).empty?         <span class="c"># =&gt; false</span>
+[<span class="n">nil</span>, <span class="n">false</span>].empty?  <span class="c"># =&gt; false</span></code></pre>
+<ul>
+<li><code>#present?</code> returns the inverse.</li>
+</ul>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L61" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="fetch(name,default)-instance-method">
+      <div class="signature">
+        
+        def <strong>fetch</strong>(name, default)
+
+        <a class="method-permalink" href="#fetch%28name%2Cdefault%29-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L42" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="fetch(name,&amp;)-instance-method">
+      <div class="signature">
+        
+        def <strong>fetch</strong>(name, &)
+
+        <a class="method-permalink" href="#fetch%28name%2C%26%29-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L46" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="has_key?(name):Bool-instance-method">
+      <div class="signature">
+        
+        def <strong>has_key?</strong>(name) : Bool
+
+        <a class="method-permalink" href="#has_key%3F%28name%29%3ABool-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L50" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="hash(hasher)-instance-method">
+      <div class="signature">
+        
+        def <strong>hash</strong>(hasher)
+
+        <a class="method-permalink" href="#hash%28hasher%29-instance-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+            <div class="doc-inherited">
+              Description copied from struct Struct
+            </div>
+          
+          <p>See <code>Object#hash(hasher)</code></p>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L98" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="keys:Array(String)-instance-method">
+      <div class="signature">
+        
+        def <strong>keys</strong> : Array(<a href="../String.html">String</a>)
+
+        <a class="method-permalink" href="#keys%3AArray%28String%29-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L79" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="size:Int32-instance-method">
+      <div class="signature">
+        
+        def <strong>size</strong> : Int32
+
+        <a class="method-permalink" href="#size%3AInt32-instance-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+            <div class="doc-inherited">
+              Description copied from module Enumerable({<a href="../String.html">String</a>, <a href="../String.html">String</a>})
+            </div>
+          
+          <p>Returns the number of elements in the collection.</p>
+<pre><code class="language-crystal">[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>].size <span class="c"># =&gt; 4</span></code></pre>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L54" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="to_h:Hash(String,String)-instance-method">
+      <div class="signature">
+        
+        def <strong>to_h</strong> : Hash(<a href="../String.html">String</a>, <a href="../String.html">String</a>)
+
+        <a class="method-permalink" href="#to_h%3AHash%28String%2CString%29-instance-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+            <div class="doc-inherited">
+              Description copied from module Enumerable({<a href="../String.html">String</a>, <a href="../String.html">String</a>})
+            </div>
+          
+          <p>Creates a <code>Hash</code> out of an Enumerable where each element is a
+2 element structure (for instance a <code>Tuple</code> or an <code>Array</code>).</p>
+<pre><code class="language-crystal">[[<span class="n">:a</span>, <span class="n">:b</span>], [<span class="n">:c</span>, <span class="n">:d</span>]].to_h        <span class="c"># =&gt; {:a =&gt; :b, :c =&gt; :d}</span>
+<span class="t">Tuple</span>.new({<span class="n">:a</span>, <span class="n">1</span>}, {<span class="n">:c</span>, <span class="n">2</span>}).to_h <span class="c"># =&gt; {:a =&gt; 1, :c =&gt; 2}</span></code></pre>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L87" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="values:Array(String)-instance-method">
+      <div class="signature">
+        
+        def <strong>values</strong> : Array(<a href="../String.html">String</a>)
+
+        <a class="method-permalink" href="#values%3AArray%28String%29-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/c11f382fe5ebe50955af48557f40c2889742347d/src/lucky_router/compiled_params.cr#L83" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+
+
+
+</div>
+
+</body>
+</html>

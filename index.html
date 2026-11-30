@@ -77,8 +77,28 @@
       
         <ul>
   
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
+      <a href="LuckyRouter/CompiledMatch.html">CompiledMatch</a>
+      
+    </li>
+  
   <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatcher" data-name="luckyrouter::compiledmatcher(t)">
       <a href="LuckyRouter/CompiledMatcher.html">CompiledMatcher</a>
+      
+    </li>
+  
+  <li class="parent " data-id="lucky_router/LuckyRouter/CompiledParams" data-name="luckyrouter::compiledparams">
+      <a href="LuckyRouter/CompiledParams.html">CompiledParams</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledParams/Pair" data-name="luckyrouter::compiledparams::pair">
+      <a href="LuckyRouter/CompiledParams/Pair.html">Pair</a>
+      
+    </li>
+  
+</ul>
+
       
     </li>
   
@@ -195,9 +215,9 @@ router.match(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/miss
 capture strings:</p>
 <pre><code class="language-crystal">router.match_payload(<span class="s">&quot;delete&quot;</span>, <span class="s">&quot;/users/1&quot;</span>) <span class="c"># :delete</span>
 router.match_payload(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/missing&quot;</span>)  <span class="c"># nil</span></code></pre>
-<p>The existing <code>match</code> and <code>match!</code> APIs still return a separate mutable parameter
-hash for every successful request. Matching methods remain case-sensitive;
-registering a GET route also registers the existing lowercase <code>head</code> alias.</p>
+<p>The live matcher's <code>match</code> and <code>match!</code> return a separate mutable parameter hash
+for every successful request. Matching methods are case-sensitive. Registering
+a GET route also registers the lowercase <code>head</code> alias.</p>
 <h2><a id="compiling-registered-routes" class="anchor" href="#compiling-registered-routes">
   <svg class="octicon-link" aria-hidden="true">
     <use href="#octicon-link"/>
@@ -206,8 +226,16 @@ registering a GET route also registers the existing lowercase <code>head</code> 
 <p>Applications that finish registering routes before serving requests can opt into
 a compiled snapshot:</p>
 <pre><code class="language-crystal">compiled <span class="o">=</span> router.compile
-compiled.match!(<span class="s">&quot;delete&quot;</span>, <span class="s">&quot;/users/1&quot;</span>).params <span class="c"># {&quot;id&quot; =&gt; &quot;1&quot;}</span>
-compiled.match_payload(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/users&quot;</span>)     <span class="c"># :index</span></code></pre>
+match <span class="o">=</span> compiled.match!(<span class="s">&quot;delete&quot;</span>, <span class="s">&quot;/users/1&quot;</span>)
+match.params[<span class="s">&quot;id&quot;</span>]        <span class="c"># &quot;1&quot;</span>
+match.params[<span class="s">&quot;missing&quot;</span>]?  <span class="c"># nil</span>
+match.params.to_h         <span class="c"># {&quot;id&quot; =&gt; &quot;1&quot;}</span>
+compiled.match_payload(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/users&quot;</span>) <span class="c"># :index</span></code></pre>
+<p>Compiled lookups return a <code>CompiledMatch</code> with read-only <code>CompiledParams</code>.
+Parameters support hash-style lookup, <code>fetch</code>, and iteration. Up to two
+captures fit in the result itself. Larger sets share the compiled route's
+name index. Use <code>params.to_h</code> when an API requires a <code>Hash(<a href="String.html">String</a>, <a href="String.html">String</a>)</code>
+or you need a mutable copy.</p>
 <p>Snapshots index exact static paths, compress literal prefixes, and exclude
 dynamic siblings that cannot handle the requested method. They preserve route
 precedence, capture names, optional arguments, globs, URI decoding, and trailing
