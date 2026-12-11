@@ -211,7 +211,10 @@ Allocations are unchanged in every case. The live matcher does not use these
 structures, and its timings stayed within run-to-run noise. The 100-method
 snapshot cases were within noise after skipping an empty static index.
 
-A threshold of eight static children for ordered comparison was chosen by
-measurement: scanning 32 children made the 25-resource hits about 2 ns faster
-but nearly doubled the cost of a miss at that level.
+Levels with up to eight static children compare literals in order; wider
+levels use a byte table. Scanning beats the table for small levels: using a
+table at every level cost about 4 ns per lookup. At the 25-resource level the
+table wins on misses: scanning all 25 made hits about 2 ns faster but nearly
+doubled the cost of a miss. Limits from 4 to 16 were within noise of each
+other on this fixture, so eight was picked to match the method lookup's limit.
 
