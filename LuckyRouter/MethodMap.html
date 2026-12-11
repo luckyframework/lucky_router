@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="generator" content="Crystal Docs 1.21.0">
+<meta name="crystal_docs.project_version" content="main">
+<meta name="crystal_docs.project_name" content="lucky_router">
+
+
+
+<link href="../css/style.css" rel="stylesheet" type="text/css" />
+<script type="text/javascript" src="../js/doc.js"></script>
+
+  <meta name="repository-name" content="lucky_router">
+  <title>LuckyRouter::MethodMap(V) - lucky_router main</title>
+  <script type="text/javascript">
+    CrystalDocs.base_path = "../";
+  </script>
+</head>
+<body>
+
+<svg class="hidden">
+  <symbol id="octicon-link" viewBox="0 0 16 16">
+    <path fill="currentColor" fill-rule="evenodd" d="M4 9h1v1H4c-1.5 0-3-1.69-3-3.5S2.55 3 4 3h4c1.45 0 3 1.69 3 3.5 0 1.41-.91 2.72-2 3.25V8.59c.58-.45 1-1.27 1-2.09C10 5.22 8.98 4 8 4H4c-.98 0-2 1.22-2 2.5S3 9 4 9zm9-3h-1v1h1c1 0 2 1.22 2 2.5S13.98 12 13 12H9c-.98 0-2-1.22-2-2.5 0-.83.42-1.64 1-2.09V6.25c-1.09.53-2 1.84-2 3.25C6 11.31 7.55 13 9 13h4c1.45 0 3-1.69 3-3.5S14.5 6 13 6z"></path>
+  </symbol>
+</svg>
+<input type="checkbox" id="sidebar-btn">
+<label for="sidebar-btn" id="sidebar-btn-label">
+  <svg class="open" xmlns="http://www.w3.org/2000/svg" height="2em" width="2em" viewBox="0 0 512 512"><title>Open Sidebar</title><path fill="currentColor" d="M80 96v64h352V96H80zm0 112v64h352v-64H80zm0 112v64h352v-64H80z"></path></svg>
+  <svg class="close" xmlns="http://www.w3.org/2000/svg" width="2em" height="2em" viewBox="0 0 512 512"><title>Close Sidebar</title><path fill="currentColor" d="m118.6 73.4-45.2 45.2L210.7 256 73.4 393.4l45.2 45.2L256 301.3l137.4 137.3 45.2-45.2L301.3 256l137.3-137.4-45.2-45.2L256 210.7Z"></path></svg>
+</label>
+<div class="sidebar">
+  <div class="sidebar-header">
+    <div class="search-box">
+      <input type="search" class="search-input" placeholder="Search..." spellcheck="false" aria-label="Search">
+    </div>
+
+    <div class="project-summary">
+      <h1 class="project-name">
+        <a href="../index.html">
+          lucky_router
+        </a>
+      </h1>
+
+      <span class="project-version">
+        main
+      </span>
+    </div>
+  </div>
+
+  <div class="search-results hidden">
+    <ul class="search-list"></ul>
+  </div>
+
+  <div class="types-list">
+    <ul>
+  
+  <li class="parent " data-id="lucky_router/LuckerRouter" data-name="luckerrouter">
+      <a href="../LuckerRouter.html">LuckerRouter</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckerRouter/PathReader" data-name="luckerrouter::pathreader">
+      <a href="../LuckerRouter/PathReader.html">PathReader</a>
+      
+    </li>
+  
+</ul>
+
+      
+    </li>
+  
+  <li class="parent open current" data-id="lucky_router/LuckyRouter" data-name="luckyrouter">
+      <a href="../LuckyRouter.html">LuckyRouter</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/ByteHash" data-name="luckyrouter::bytehash">
+      <a href="../LuckyRouter/ByteHash.html">ByteHash</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
+      <a href="../LuckyRouter/CompiledMatch.html">CompiledMatch</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatcher" data-name="luckyrouter::compiledmatcher(t)">
+      <a href="../LuckyRouter/CompiledMatcher.html">CompiledMatcher</a>
+      
+    </li>
+  
+  <li class="parent " data-id="lucky_router/LuckyRouter/CompiledParams" data-name="luckyrouter::compiledparams">
+      <a href="../LuckyRouter/CompiledParams.html">CompiledParams</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/CompiledParams/Pair" data-name="luckyrouter::compiledparams::pair">
+      <a href="../LuckyRouter/CompiledParams/Pair.html">Pair</a>
+      
+    </li>
+  
+</ul>
+
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/DuplicateRouteError" data-name="luckyrouter::duplicaterouteerror">
+      <a href="../LuckyRouter/DuplicateRouteError.html">DuplicateRouteError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/Fragment" data-name="luckyrouter::fragment(t)">
+      <a href="../LuckyRouter/Fragment.html">Fragment</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/InvalidGlobError" data-name="luckyrouter::invalidgloberror">
+      <a href="../LuckyRouter/InvalidGlobError.html">InvalidGlobError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/InvalidPathError" data-name="luckyrouter::invalidpatherror">
+      <a href="../LuckyRouter/InvalidPathError.html">InvalidPathError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/LuckyRouterError" data-name="luckyrouter::luckyroutererror">
+      <a href="../LuckyRouter/LuckyRouterError.html">LuckyRouterError</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/Match" data-name="luckyrouter::match(t)">
+      <a href="../LuckyRouter/Match.html">Match</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/Matcher" data-name="luckyrouter::matcher(t)">
+      <a href="../LuckyRouter/Matcher.html">Matcher</a>
+      
+    </li>
+  
+  <li class=" current" data-id="lucky_router/LuckyRouter/MethodMap" data-name="luckyrouter::methodmap(v)">
+      <a href="../LuckyRouter/MethodMap.html">MethodMap</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/NoMatch" data-name="luckyrouter::nomatch">
+      <a href="../LuckyRouter/NoMatch.html">NoMatch</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/PathNormalizer" data-name="luckyrouter::pathnormalizer">
+      <a href="../LuckyRouter/PathNormalizer.html">PathNormalizer</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/PathPart" data-name="luckyrouter::pathpart">
+      <a href="../LuckyRouter/PathPart.html">PathPart</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/PathSegment" data-name="luckyrouter::pathsegment">
+      <a href="../LuckyRouter/PathSegment.html">PathSegment</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/StaticTable" data-name="luckyrouter::statictable(v)">
+      <a href="../LuckyRouter/StaticTable.html">StaticTable</a>
+      
+    </li>
+  
+</ul>
+
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/String" data-name="string">
+      <a href="../String.html">String</a>
+      
+    </li>
+  
+</ul>
+
+  </div>
+</div>
+
+
+<div class="main-content">
+<h1 class="type-name">
+
+  <span class="kind">
+    struct
+  </span> LuckyRouter::<wbr>MethodMap(V)
+
+</h1>
+
+
+  <ul class="superclass-hierarchy"><li class="superclass"><a href="../LuckyRouter/MethodMap.html">LuckyRouter::MethodMap(V)</a></li><li class="superclass">Struct</li><li class="superclass">Value</li><li class="superclass">Object</li></ul>
+
+
+
+
+  <h2>
+    <a id="overview" class="anchor" href="#overview">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Overview
+  </h2>
+
+  <p>A request-method lookup for compiled snapshots. Applications register few
+methods, so a short scan beats hashing the method string; String#== checks
+identity first, which servers that reuse method strings will hit.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  <h2>
+    <a id="defined-in" class="anchor" href="#defined-in">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Defined in:
+  </h2>
+  
+    
+      <a href="https://github.com/luckyframework/lucky_router/blob/0d3818b742226b8b0130e241db517abab798a9db/src/lucky_router/static_table.cr#L123" target="_blank">
+        lucky_router/static_table.cr
+      </a>
+    
+    <br/>
+  
+
+
+
+  
+    <h2>
+      <a id="constant-summary" class="anchor" href="#constant-summary">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+      Constant Summary
+    </h2>
+  
+  <dl>
+    
+      <dt class="entry-const" id="LINEAR_LIMIT">
+        <strong>LINEAR_LIMIT</strong> = <code><span class="n">8</span></code>
+      </dt>
+      
+    
+  </dl>
+
+
+
+  
+  <h2>
+    <a id="constructors" class="anchor" href="#constructors">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Constructors
+  </h2>
+  <ul class="list-summary">
+    
+      <li class="entry-summary">
+        <a href="#new%28source%3AHash%28String%2CV%29%29-class-method" class="signature"><strong>.new</strong>(source : Hash(String, V))</a>
+        
+      </li>
+    
+  </ul>
+
+
+  
+
+  
+
+  
+  <h2>
+    <a id="instance-method-summary" class="anchor" href="#instance-method-summary">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Instance Method Summary
+  </h2>
+  <ul class="list-summary">
+    
+      <li class="entry-summary">
+        <a href="#%5B%5D%3F%28method%3AString%29%3AV%7CNil-instance-method" class="signature"><strong>#[]?</strong>(method : String) : V | Nil</a>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#keys%3AArray%28String%29-instance-method" class="signature"><strong>#keys</strong> : Array(String)</a>
+        
+      </li>
+    
+  </ul>
+
+
+
+  <div class="methods-inherited">
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+      
+
+
+      
+
+
+      
+
+
+      
+
+
+    
+  </div>
+
+  
+  <h2>
+    <a id="constructor-detail" class="anchor" href="#constructor-detail">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Constructor Detail
+  </h2>
+  
+    <div class="entry-detail" id="new(source:Hash(String,V))-class-method">
+      <div class="signature">
+        
+        def self.<strong>new</strong>(source : Hash(<a href="../String.html">String</a>, V))
+
+        <a class="method-permalink" href="#new%28source%3AHash%28String%2CV%29%29-class-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/0d3818b742226b8b0130e241db517abab798a9db/src/lucky_router/static_table.cr#L129" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+
+
+  
+
+  
+
+  
+  <h2>
+    <a id="instance-method-detail" class="anchor" href="#instance-method-detail">
+  <svg class="octicon-link" aria-hidden="true">
+    <use href="#octicon-link"/>
+  </svg>
+</a>
+    Instance Method Detail
+  </h2>
+  
+    <div class="entry-detail" id="[]?(method:String):V|Nil-instance-method">
+      <div class="signature">
+        
+        def <strong>[]?</strong>(method : <a href="../String.html">String</a>) : V | Nil
+
+        <a class="method-permalink" href="#%5B%5D%3F%28method%3AString%29%3AV%7CNil-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/0d3818b742226b8b0130e241db517abab798a9db/src/lucky_router/static_table.cr#L135" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="keys:Array(String)-instance-method">
+      <div class="signature">
+        
+        def <strong>keys</strong> : Array(<a href="../String.html">String</a>)
+
+        <a class="method-permalink" href="#keys%3AArray%28String%29-instance-method">#</a>
+      </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/0d3818b742226b8b0130e241db517abab798a9db/src/lucky_router/static_table.cr#L145" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+
+
+
+</div>
+
+</body>
+</html>

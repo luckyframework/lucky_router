@@ -77,6 +77,11 @@
       
         <ul>
   
+  <li class=" " data-id="lucky_router/LuckyRouter/ByteHash" data-name="luckyrouter::bytehash">
+      <a href="LuckyRouter/ByteHash.html">ByteHash</a>
+      
+    </li>
+  
   <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
       <a href="LuckyRouter/CompiledMatch.html">CompiledMatch</a>
       
@@ -137,6 +142,11 @@
       
     </li>
   
+  <li class=" " data-id="lucky_router/LuckyRouter/MethodMap" data-name="luckyrouter::methodmap(v)">
+      <a href="LuckyRouter/MethodMap.html">MethodMap</a>
+      
+    </li>
+  
   <li class=" " data-id="lucky_router/LuckyRouter/NoMatch" data-name="luckyrouter::nomatch">
       <a href="LuckyRouter/NoMatch.html">NoMatch</a>
       
@@ -154,6 +164,11 @@
   
   <li class=" " data-id="lucky_router/LuckyRouter/PathSegment" data-name="luckyrouter::pathsegment">
       <a href="LuckyRouter/PathSegment.html">PathSegment</a>
+      
+    </li>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/StaticTable" data-name="luckyrouter::statictable(v)">
+      <a href="LuckyRouter/StaticTable.html">StaticTable</a>
       
     </li>
   
@@ -236,8 +251,10 @@ Parameters support hash-style lookup, <code>fetch</code>, and iteration. Up to t
 captures fit in the result itself. Larger sets share the compiled route's
 name index. Use <code>params.to_h</code> when an API requires a <code>Hash(<a href="String.html">String</a>, <a href="String.html">String</a>)</code>
 or you need a mutable copy.</p>
-<p>Snapshots index exact static paths, compress literal prefixes, and exclude
-dynamic siblings that cannot handle the requested method. They preserve route
+<p>Snapshots index exact static paths in one flat byte table per request method,
+compress literal prefixes into single comparisons, probe wide static levels
+through the same kind of table, and exclude dynamic siblings that cannot handle
+the requested method. They preserve route
 precedence, capture names, optional arguments, globs, URI decoding, and trailing
 slash behavior. Compilation takes extra time and memory; the original matcher
 keeps its live route tree and has no static-index lookup overhead.</p>
