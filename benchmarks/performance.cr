@@ -120,3 +120,54 @@ if methods.responds_to?(:compile)
   RouterPerformance.measure("compiled_method_backtracking") { RouterPerformance.consume(compiled_methods.match("method99", "/value/end99")) }
   RouterPerformance.measure("compiled_method_miss") { RouterPerformance.consume(compiled_methods.match("absent", "/value/end99")) }
 end
+
+# A REST-shaped table: 25 resources behind a shared prefix, eight routes each.
+# Each case rotates through all resources, and the method string is built at
+# runtime, so neither identity checks nor a single hot path flatter a lookup.
+api = LuckyRouter::Matcher(Int32).new
+resources = %w[users accounts bookings systems zones modules drivers repositories settings metadata triggers edges brokers assets signage playlists surveys tenants events calendars guests staff groups uploads webhooks]
+api_routes = [] of Tuple(String, String)
+resources.each do |resource|
+  base = "/api/engine/v2/#{resource}"
+  api_routes << {"get", base} << {"post", base}
+  {"get", "put", "patch", "delete"}.each { |verb| api_routes << {verb, "#{base}/:id"} }
+  api_routes << {"get", "#{base}/search/advanced"} << {"get", "#{base}/:id/details"}
+end
+api_routes << {"get", "/healthz"}
+api_routes.each_with_index { |(verb, route), i| api.add(verb, route, i + 1) }
+
+get = String.build { |io| io << "ge" << 't' }
+api_cases = {
+  "api_static"      => resources.map { |resource| "/api/engine/v2/" + resource },
+  "api_static_deep" => resources.map { |resource| "/api/engine/v2/" + resource + "/search/advanced" },
+  "api_dynamic"     => resources.map { |resource| "/api/engine/v2/" + resource + "/sys-FYADMGGYSm/details" },
+  "api_miss"        => resources.map { |resource| "/api/engine/v2/" + resource + "x/nothing" },
+  "api_short"       => ["/healthz"],
+}
+api_cases.each do |name, paths|
+  cursor = 0
+  RouterPerformance.measure(name) do
+    path = paths[cursor]
+    cursor = (cursor + 1) % paths.size
+    RouterPerformance.consume(api.match(get, path))
+  end
+end
+
+if api.responds_to?(:compile)
+  {"compiled" => api.compile, "trie" => api.compile(static_index: false)}.each do |label, snapshot|
+    api_cases.each do |name, paths|
+      cursor = 0
+      RouterPerformance.measure("#{label}_#{name}") do
+        path = paths[cursor]
+        cursor = (cursor + 1) % paths.size
+        RouterPerformance.consume(snapshot.match(get, path))
+      end
+      cursor = 0
+      RouterPerformance.measure("#{label}_payload_#{name}") do
+        path = paths[cursor]
+        cursor = (cursor + 1) % paths.size
+        (snapshot.match_payload(get, path) || 0).to_u64
+      end
+    end
+  end
+end

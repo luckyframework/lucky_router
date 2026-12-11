@@ -307,3 +307,100 @@ describe "snapshots without the exact static index" do
     end
   end
 end
+
+private def compiled_should_agree(router, paths, methods)
+  indexed = router.compile
+  trie = router.compile(static_index: false)
+  paths.each do |path|
+    methods.each do |method|
+      expected = router.match(method, path)
+      [indexed, trie].each do |compiled|
+        actual = compiled.match(method, path)
+        {actual.try(&.payload), actual.try(&.params)}.should eq({expected.try(&.payload), expected.try(&.params)})
+        compiled.match_payload(method, path).should eq(expected.try(&.payload))
+      end
+    end
+  end
+end
+
+describe LuckyRouter::StaticTable do
+  it "finds every key and rejects near misses across lengths and capacities" do
+    random = Random.new(4242)
+    [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 1000].each do |count|
+      keys = Array.new(count) do
+        String.new(Bytes.new(random.rand(0..130)) { random.rand(0..255).to_u8 })
+      end
+      expected = Hash(String, Int32).new
+      keys.each_with_index { |key, i| expected[key] = i }
+      table = LuckyRouter::StaticTable(Int32).new(keys.each_with_index.map { |key, i| {key, i} })
+      table.size.should eq(expected.size)
+      expected.each { |key, value| table[key]?.should eq(value) }
+      keys.each do |key|
+        candidates = [key + "x", "x" + key]
+        candidates << key.byte_slice(0, key.bytesize - 1) << key.byte_slice(1) unless key.empty?
+        unless key.empty?
+          bytes = key.to_slice.dup
+          bytes[random.rand(bytes.size)] &+= 1
+          candidates << String.new(bytes)
+        end
+        candidates.each { |candidate| table[candidate]?.should eq(expected[candidate]?) }
+      end
+    end
+  end
+
+  it "looks up borrowed segments and keeps the last duplicate" do
+    table = LuckyRouter::StaticTable(Symbol).new([{"users", :first}, {"", :empty}, {"users", :last}])
+    path = "/users/"
+    table[LuckyRouter::PathSegment.new(path, 1, 5)]?.should eq(:last)
+    table[LuckyRouter::PathSegment.new(path, 1, 4)]?.should be_nil
+    table[LuckyRouter::PathSegment.new(path, 7, 0)]?.should eq(:empty)
+    table.size.should eq(2)
+  end
+end
+
+describe "compiled static tables and joined prefixes" do
+  it "matches joined prefixes only at segment boundaries" do
+    router = LuckyRouter::Matcher(String).new
+    ["/x/y/z", "/x//y/z", "/x/y//", "/x/yy/:id", "/deep/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/end"].each_with_index do |route, i|
+      router.add("get", route, "route#{i}")
+    end
+    paths = ["/x/y/z", "/x/y/z/", "/x/y/z//", "/x/y/zz", "/x/y", "/x/y/", "/x/y//", "/x/y///", "/x//y/z", "/x//y/z/",
+             "/x/%79/z", "/x/y%2Fz", "/x/y/%7A", "/x/yy/1", "/x/y/y/1", "x/y/z", "/x/y/z%",
+             "/deep/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/end", "/deep/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/en",
+             "/deep/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/end/"]
+    compiled_should_agree(router, paths, ["get", "head", "post"])
+  end
+
+  it "keeps precedence, decoding and misses through wide static levels" do
+    router = LuckyRouter::Matcher(Symbol).new
+    names = (1..40).map { |i| "resource#{i}" } + ["a", "ab", "a b", "é", "long-literal-name-beyond-sixty-four-bytes-to-wrap-the-length-bitmap-filter"]
+    names.each do |name|
+      router.add("get", "/api/#{name}", :index)
+      router.add("post", "/api/#{name}/:id", :update)
+    end
+    router.add("get", "/api/:other/extra", :dynamic)
+    router.add("get", "/api/*:rest", :glob)
+    paths = names.flat_map { |name| ["/api/#{name}", "/api/#{name}/", "/api/#{name}/7", "/api/#{name}x", "/api/#{name}/extra"] }
+    paths.concat(["/api/resource%31", "/api/a%20b", "/api/%C3%A9", "/api/resource41", "/api", "/api/", "/api//", "/api/%", "/api/resource1/%"])
+    compiled_should_agree(router, paths, ["get", "head", "post", "put"])
+  end
+
+  it "resolves methods beyond the linear scan limit" do
+    router = LuckyRouter::Matcher(Symbol).new
+    12.times do |i|
+      router.add("method#{i}", "/fixed", :"fixed#{i}")
+      router.add("method#{i}", "/users/:id", :"user#{i}")
+      router.add("method#{i}", "/files/*:rest", :"files#{i}")
+    end
+    compiled_should_agree(router, ["/fixed", "/fixed/", "/users/1", "/files/a/b", "/missing"], (0..12).map { |i| "method#{i}" } + ["METHOD1"])
+  end
+
+  it "skips falsey payloads in wide levels and the static table" do
+    router = LuckyRouter::Matcher(Bool?).new
+    20.times do |i|
+      router.add("get", "/flag#{i}", i.even? ? false : nil)
+      router.add("post", "/flag#{i}", true)
+    end
+    compiled_should_agree(router, (0..20).map { |i| "/flag#{i}" }, ["get", "post", "head"])
+  end
+end
