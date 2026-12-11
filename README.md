@@ -65,8 +65,10 @@ captures fit in the result itself. Larger sets share the compiled route's
 name index. Use `params.to_h` when an API requires a `Hash(String, String)`
 or you need a mutable copy.
 
-Snapshots index exact static paths, compress literal prefixes, and exclude
-dynamic siblings that cannot handle the requested method. They preserve route
+Snapshots index exact static paths in one flat byte table per request method,
+compress literal prefixes into single comparisons, probe wide static levels
+through the same kind of table, and exclude dynamic siblings that cannot handle
+the requested method. They preserve route
 precedence, capture names, optional arguments, globs, URI decoding, and trailing
 slash behavior. Compilation takes extra time and memory; the original matcher
 keeps its live route tree and has no static-index lookup overhead.

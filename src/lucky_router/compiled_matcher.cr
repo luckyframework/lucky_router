@@ -3,31 +3,37 @@
 # Payload objects themselves are retained, rather than deep-copied.
 class LuckyRouter::CompiledMatcher(T)
   @root : Node(T)
-  @static_routes : Hash(Tuple(String, String), T)?
+  # One exact-path table per method: choosing the method first lets each probe
+  # hash only the path, with no tuple key or seeded hasher.
+  @static_routes : MethodMap(StaticTable(T))?
 
   def initialize(root : Fragment(T), *, static_index : Bool = true)
     @root = Node(T).new(root)
     if static_index
-      routes = Hash(Tuple(String, String), T).new
-      @static_routes = routes
+      routes = Hash(String, Hash(String, T)).new
       index_static(root, routes)
+      return if routes.empty?
+      tables = Hash(String, StaticTable(T)).new
+      routes.each { |method, paths| tables[method] = StaticTable(T).new(paths) }
+      @static_routes = MethodMap(StaticTable(T)).new(tables)
     end
   end
 
-  private def index_static(fragment : Fragment(T), routes : Hash(Tuple(String, String), T), parts = [] of String) : Nil
+  private def index_static(fragment : Fragment(T), routes : Hash(String, Hash(String, T)), parts = [] of String) : Nil
     # Use actual static edges, not PathPart metadata: callers can insert
     # fragments under different keys through the public mutable containers.
     unless parts.any? { |part| part.includes?('%') || part.includes?('/') }
       path = parts.join('/')
       fragment.method_to_payload.each do |method, payload|
         next unless payload
+        paths = routes[method] ||= Hash(String, T).new
         if parts.empty?
-          routes[{method, ""}] = payload
+          paths[""] = payload
         elsif parts.last.empty?
-          routes[{method, path + "/"}] = payload
+          paths[path + "/"] = payload
         else
-          routes[{method, path}] = payload
-          routes[{method, path + "/"}] = payload
+          paths[path] = payload
+          paths[path + "/"] = payload
         end
       end
     end
@@ -39,10 +45,8 @@ class LuckyRouter::CompiledMatcher(T)
   end
 
   def match(method : String, path : String) : CompiledMatch(T)?
-    if routes = @static_routes
-      if payload = routes[{method, path}]?
-        return CompiledMatch(T).new(payload)
-      end
+    if payload = static_payload(method, path)
+      return CompiledMatch(T).new(payload)
     end
     # A successful terminal initializes the buffer before captures are
     # recorded while unwinding. A miss never needs to initialize it.
@@ -57,24 +61,35 @@ class LuckyRouter::CompiledMatcher(T)
   end
 
   def match_payload(method : String, path : String) : T?
-    if routes = @static_routes
-      if payload = routes[{method, path}]?
-        return payload
-      end
+    if payload = static_payload(method, path)
+      return payload
     end
     @root.find_path_payload(path, 0, method)
   end
 
+  @[AlwaysInline]
+  private def static_payload(method : String, path : String) : T?
+    @static_routes.try(&.[method]?).try(&.[path]?)
+  end
+
   private class Node(T)
+    # Up to this many static children are compared in order; wider levels
+    # probe a byte table instead of hashing a borrowed segment.
+    STATIC_SCAN_LIMIT = 8
+
     alias Slot = Tuple(String, Int32)
     alias Layout = Hash(String, Int32)
 
     @prefix : Array(String)?
-    @statics : Hash(String, Node(T))?
-    @dynamics : Hash(String, Array(Tuple(Slot, Node(T))))?
-    @dynamic_indexes : Hash(String, Hash(String, Array(Tuple(Slot, Node(T)))))?
-    @glob : Tuple(Slot, Hash(String, T), Layout?)?
-    @payloads : Hash(String, T)
+    # The prefix literals joined with '/', when one byte comparison and a
+    # boundary check are equivalent to comparing segment by segment.
+    @joined : String?
+    @static_list : Array(Tuple(String, Node(T)))?
+    @static_table : StaticTable(Node(T))?
+    @dynamics : MethodMap(Array(Tuple(Slot, Node(T))))?
+    @dynamic_indexes : MethodMap(StaticTable(Array(Tuple(Slot, Node(T)))))?
+    @glob : Tuple(Slot, MethodMap(T), Layout?)?
+    @payloads : MethodMap(T)
     @capture_layout : Layout?
     @has_children : Bool
     getter methods : Array(String)
@@ -87,37 +102,83 @@ class LuckyRouter::CompiledMatcher(T)
         (@prefix ||= [] of String) << prefix_literal
         fragment = prefix_child
       end
-      @payloads = fragment.method_to_payload.dup
-      @capture_layout = capture_layout(capture_slots) unless @payloads.empty?
-      @methods = @payloads.keys
+      if (prefix = @prefix) && joinable?(prefix)
+        @joined = prefix.join('/')
+      end
+      @payloads = MethodMap(T).new(fragment.method_to_payload)
+      @capture_layout = capture_layout(capture_slots) unless fragment.method_to_payload.empty?
+      @methods = fragment.method_to_payload.keys
+      has_statics = build_statics(fragment, capture_slots)
+      has_dynamics = build_dynamics(fragment, capture_slots)
+      if glob = fragment.glob_part
+        slots, slot = add_capture(capture_slots, glob.path_part.name)
+        @glob = {slot, MethodMap(T).new(glob.method_to_payload), capture_layout(slots)}
+        @methods.concat(glob.method_to_payload.keys)
+      end
+      @has_children = has_statics || has_dynamics || !@glob.nil?
+      @methods.uniq!
+    end
+
+    private def build_statics(fragment : Fragment(T), capture_slots : Array(Slot)) : Bool
+      statics = [] of Tuple(String, Node(T))
       fragment.static_parts.each do |literal, child|
         node = Node(T).new(child, capture_slots)
-        (@statics ||= Hash(String, Node(T)).new)[literal] = node
+        statics << {literal, node}
         @methods.concat(node.methods)
       end
+      return false if statics.empty?
+
+      if statics.size <= STATIC_SCAN_LIMIT
+        @static_list = statics
+      else
+        @static_table = StaticTable(Node(T)).new(statics)
+      end
+      true
+    end
+
+    # Siblings are grouped by the methods they can reach, keeping insertion
+    # order within each group.
+    private def build_dynamics(fragment : Fragment(T), capture_slots : Array(Slot)) : Bool
+      dynamics = Hash(String, Array(Tuple(Slot, Node(T)))).new
       fragment.dynamic_parts.each do |child|
         slots, slot = add_capture(capture_slots, child.path_part.name)
         node = Node(T).new(child, slots)
         node.methods.each do |method|
-          siblings = (@dynamics ||= Hash(String, Array(Tuple(Slot, Node(T)))).new)
-          (siblings[method] ||= [] of Tuple(Slot, Node(T))) << {slot, node}
+          (dynamics[method] ||= [] of Tuple(Slot, Node(T))) << {slot, node}
         end
         @methods.concat(node.methods)
       end
-      if dynamics = @dynamics
-        dynamics.each do |method, siblings|
-          if index = index_dynamic_prefixes(siblings)
-            (@dynamic_indexes ||= Hash(String, Hash(String, Array(Tuple(Slot, Node(T))))).new)[method] = index
-          end
+      return false if dynamics.empty?
+
+      @dynamics = MethodMap(Array(Tuple(Slot, Node(T)))).new(dynamics)
+      indexes = Hash(String, StaticTable(Array(Tuple(Slot, Node(T))))).new
+      dynamics.each do |method, siblings|
+        if index = index_dynamic_prefixes(siblings)
+          indexes[method] = index
         end
       end
-      if glob = fragment.glob_part
-        slots, slot = add_capture(capture_slots, glob.path_part.name)
-        @glob = {slot, glob.method_to_payload.dup, capture_layout(slots)}
-        @methods.concat(glob.method_to_payload.keys)
+      @dynamic_indexes = MethodMap(StaticTable(Array(Tuple(Slot, Node(T))))).new(indexes) unless indexes.empty?
+      true
+    end
+
+    # Segment-by-segment matching stops at '/' and decodes escapes, so the
+    # joined form is only equivalent for literals with neither byte. A final
+    # empty literal must also be followed by another segment, which a joined
+    # comparison ending at the path's end would not require.
+    private def joinable?(prefix : Array(String)) : Bool
+      !prefix.last.empty? && prefix.none? { |literal| literal.includes?('/') || literal.includes?('%') }
+    end
+
+    @[AlwaysInline]
+    private def static_child(pointer : UInt8*, length : Int32) : Node(T)?
+      if list = @static_list
+        list.each do |literal, node|
+          return node if literal.bytesize == length && PathSegment.same_bytes?(literal.to_unsafe, pointer, length)
+        end
+        nil
+      elsif table = @static_table
+        table.lookup(pointer, length)
       end
-      @has_children = !(@statics.nil? && @dynamics.nil? && @glob.nil?)
-      @methods.uniq!
     end
 
     # Slot indices stay stable as we move repeated names to the end. Reversing
@@ -144,7 +205,7 @@ class LuckyRouter::CompiledMatcher(T)
 
     # A wide group can choose candidates by the next literal when every
     # branch requires one. Keep the original priority within each bucket.
-    private def index_dynamic_prefixes(siblings : Array(Tuple(Slot, Node(T)))) : Hash(String, Array(Tuple(Slot, Node(T))))?
+    private def index_dynamic_prefixes(siblings : Array(Tuple(Slot, Node(T)))) : StaticTable(Array(Tuple(Slot, Node(T))))?
       return if siblings.size < 8
 
       index = Hash(String, Array(Tuple(Slot, Node(T)))).new
@@ -152,13 +213,26 @@ class LuckyRouter::CompiledMatcher(T)
         return unless literal = branch[1].first_literal
         (index[literal] ||= [] of Tuple(Slot, Node(T))) << branch
       end
-      index if index.size > 1
+      StaticTable(Array(Tuple(Slot, Node(T)))).new(index) if index.size > 1
     end
 
     {% for captures in [true, false] %}
       {% walk = captures ? "find_path_match".id : "find_path_payload".id %}
       def {{ walk }}(path : String, offset : Int32, method : String, {% if captures %}bindings : Pointer(CompiledParams), {% end %}segment_data : Tuple(PathSegment, Int32, Bool)? = nil) : T?
-        if prefix = @prefix
+        joined_match = false
+        if joined = @joined
+          length = joined.bytesize
+          stop = offset &+ length
+          size = path.bytesize
+          if stop <= size && PathSegment.same_bytes?(path.to_unsafe + offset, joined.to_unsafe, length) && (stop == size || path.to_unsafe[stop] == PathSegment::SLASH)
+            offset = stop &+ 1
+            segment_data = nil
+            joined_match = true
+          end
+        end
+        # Without a joined match, an escaped segment can still decode to the
+        # literal, so compare segment by segment.
+        if !joined_match && (prefix = @prefix)
           prefix.each do |literal|
             return nil if offset >= path.bytesize
             segment, next_offset, encoded = segment_data || PathSegment.read(path, offset)
@@ -180,9 +254,9 @@ class LuckyRouter::CompiledMatcher(T)
 
         segment, next_offset, encoded = segment_data || PathSegment.read(path, offset)
         decoded = nil
-        if statics = @statics
+        if @static_list || @static_table
           decoded = LuckerRouter::PathReader.decode_range(path, offset, segment.length) if encoded
-          static = decoded ? statics[decoded]? : statics[segment]?
+          static = decoded ? static_child(decoded.to_unsafe, decoded.bytesize) : static_child(segment.to_unsafe, segment.length)
           if static
             if result = static.{{ walk }}(path, next_offset, method{% if captures %}, bindings{% end %})
               return result

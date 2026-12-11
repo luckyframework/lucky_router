@@ -44,6 +44,9 @@ or benchmark cases differ. Timings from shared CI runners are review signals.
 | Optional-route registration | One ordered scan per variant replaces intermediate index slices and repeated membership tests; routes without optionals have a direct path. |
 | Duplicate-key normalization | Canonical parts stream into one string builder, and methods are lowercased once per registration. |
 | Route enumeration | `Fragment#each_route` reuses one DFS path stack. `collect_routes` copies only emitted paths and `list_routes` formats directly from the stack. |
+| Generic hashing in snapshot lookups | The exact static index is one open-addressed byte table per method instead of a `Hash` keyed by `{method, path}`. Probes hash the borrowed path a word at a time with an unseeded hash, reject unregistered lengths before hashing, and compare 32-bit tags before bytes. Requests cannot insert keys, so probe lengths are fixed when the snapshot is built. |
+| Segment-by-segment compressed prefixes | Snapshot prefixes without `/`, `%`, or a final empty literal are joined and matched with one byte comparison and a boundary check. Escaped input that might decode to the literal falls back to segment comparison. |
+| Hash probes at snapshot branch levels | Levels with up to eight static children compare literals in order; wider levels use a byte table. Request methods at terminals, dynamic sibling groups, and globs use a short scan, switching to a `Hash` beyond eight methods. |
 | Hidden benchmark regressions | Per-case timings, misses, deep paths, encoded paths, mixed traffic, registration, enumeration, allocation counts, and result checksums replace the batch-only CI comparison. |
 
 ## Compatibility decisions
@@ -68,9 +71,10 @@ known. Live matches retain incremental growth because leaves can be shared and
 changed through the public route containers.
 
 Two follow-up candidates were measured and rejected. Keying the snapshot's
-static index by path instead of `{method, path}` halves its entries, which keeps
-small route tables under Crystal's 16-entry linear-scan threshold and made every
-probe slower. Splitting the snapshot node walk into the live matcher's
+`Hash` static index by path instead of `{method, path}` halves its entries, which
+keeps small route tables under Crystal's 16-entry linear-scan threshold and made
+every probe slower. (The later byte tables are a different structure: a table is
+selected by method and then probed by path, with no linear-scan threshold.) Splitting the snapshot node walk into the live matcher's
 `find_path`/`find_segment` shape was neutral overall, so the snapshot keeps its
 single walk.
 
@@ -172,3 +176,45 @@ Static/base-accessor differences are within about 1.5% in these runs, with
 unchanged allocation counts. Dynamic dispatch improves about 2–7% and removes
 16–48 bytes per request. These fixtures show no material warmed single-handler
 or declarative-mount regression; they do not cover every application workload.
+
+## Snapshot static tables
+
+These figures compare `main` (`c11f382`) with the static-table change, using the
+same harness for both, built with Crystal 1.22.0 in release mode on x86-64 Linux
+(WSL2). Each value averages two interleaved base/PR runs. The `api_*` fixture
+has 25 resources behind `/api/engine/v2`, eight routes each, rotates through
+every resource, and uses a method string built at runtime. `trie_*` rows use
+`compile(static_index: false)`.
+
+| Case | Base ns/op | PR ns/op | Change |
+|---|---:|---:|---:|
+| compiled static one | 8.4 | 5.0 | -40% |
+| compiled static five | 9.7 | 6.5 | -32% |
+| compiled early miss | 21.2 | 12.6 | -41% |
+| compiled late miss | 39.1 | 26.0 | -34% |
+| compiled 17 segments | 15.1 | 11.0 | -28% |
+| compiled one capture | 87.5 | 70.6 | -19% |
+| compiled 20 captures | 2757.9 | 2219.4 | -20% |
+| compiled mixed | 249.6 | 201.5 | -19% |
+| compiled dynamic miss | 25.6 | 12.3 | -52% |
+| compiled API static (payload) | 12.9 | 7.9 | -39% |
+| compiled API static deep (payload) | 13.9 | 9.6 | -31% |
+| compiled API dynamic (payload) | 72.2 | 48.5 | -33% |
+| compiled API miss (payload) | 30.8 | 19.9 | -35% |
+| compiled API short (payload) | 11.2 | 5.7 | -49% |
+| trie API static (payload) | 31.7 | 24.1 | -24% |
+| trie API static deep (payload) | 40.5 | 29.7 | -27% |
+| trie API dynamic (payload) | 56.7 | 41.6 | -27% |
+| trie API miss (payload) | 29.1 | 17.8 | -39% |
+
+Allocations are unchanged in every case. The live matcher does not use these
+structures, and its timings stayed within run-to-run noise. The 100-method
+snapshot cases were within noise after skipping an empty static index.
+
+Levels with up to eight static children compare literals in order; wider
+levels use a byte table. Scanning beats the table for small levels: using a
+table at every level cost about 4 ns per lookup. At the 25-resource level the
+table wins on misses: scanning all 25 made hits about 2 ns faster but nearly
+doubled the cost of a miss. Limits from 4 to 16 were within noise of each
+other on this fixture, so eight was picked to match the method lookup's limit.
+
