@@ -112,8 +112,8 @@ class LuckyRouter::Matcher(T)
   # compact traversal. Later mutations require creating another snapshot.
   # Disable the exact static index when an integrating framework already
   # handles those paths. Static routes still match through the compact trie.
-  def compile(*, static_index : Bool = true) : CompiledMatcher(T)
-    CompiledMatcher(T).new(root, static_index: static_index)
+  def compile(*, static_index : Bool = true, simd : SIMD::Tier = SIMD.tier) : CompiledMatcher(T)
+    CompiledMatcher(T).new(root, static_index: static_index, simd: simd)
   end
 
   def match!(method : String, path_to_match : String) : Match(T)

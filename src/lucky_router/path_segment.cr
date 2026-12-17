@@ -79,6 +79,22 @@ struct LuckyRouter::PathSegment
     true
   end
 
+  # Compiled walks compare their literals here. From 64 bytes libc wins: it
+  # selects the widest vector comparison the CPU supports.
+  @[AlwaysInline]
+  def self.same_literal?(left : UInt8*, right : UInt8*, length : Int32) : Bool
+    length >= LONG ? same_long?(left, right, length) : same_bytes?(left, right, length)
+  end
+
+  LONG = 64
+
+  # Out of line, so that callers comparing short literals keep their values
+  # in registers.
+  @[NoInline]
+  def self.same_long?(left : UInt8*, right : UInt8*, length : Int32) : Bool
+    left.memcmp(right, length).zero?
+  end
+
   @[AlwaysInline]
   private def self.read_word(pointer : UInt8*) : UInt64
     word = uninitialized UInt64

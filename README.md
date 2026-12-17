@@ -83,6 +83,13 @@ to avoid a duplicate index and its probe. All routes, including static and
 encoded static paths, remain available through the compact trie. The default
 keeps the exact static index enabled.
 
+On x86-64 a snapshot also picks a SIMD kernel for the CPU it is running on
+(SSE2, AVX2 or AVX-512) and uses it to find the segment boundaries of longer
+request paths in one pass. Results are the same on every tier; other
+architectures use the scalar walk. Set `LUCKY_ROUTER_SIMD=scalar` (or `sse2`,
+`avx2`) to cap the tier for a process, or pass `router.compile(simd: :scalar)`
+for one snapshot; `snapshot.simd` reports the tier in use.
+
 See [performance measurements and tradeoffs](benchmarks/README.md) for the
 benchmark commands and the alternatives evaluated.
 

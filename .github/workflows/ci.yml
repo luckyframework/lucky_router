@@ -47,3 +47,7 @@ jobs:
         run: shards install --skip-postinstall --skip-executables
       - name: Run tests
         run: crystal spec
+      - name: Run tests without SIMD path indexing
+        run: crystal spec
+        env:
+          LUCKY_ROUTER_SIMD: scalar

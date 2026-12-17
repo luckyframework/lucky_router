@@ -24,6 +24,75 @@ artifact include all timings and allocation counts, flag time regressions above
 15% and allocation increases, and fail comparison when existing result checksums
 or benchmark cases differ. Timings from shared CI runners are review signals.
 
+## SIMD path indexing
+
+On x86-64 a compiled snapshot selects a kernel when it is built, from CPUID
+and the register state the OS saves: SSE2, AVX2, or AVX-512BW/VL in its
+256-bit form. The kernel scans a whole path once and writes one bit per slash
+into a 256-bit index, so the walk finds each segment boundary with a shift
+and a bit count.
+
+A lookup handles the root level with the scalar scanner and builds the index
+only when it descends with at least 16 path bytes left. Lookups that end at
+the root, short paths, and exact static hits therefore do the same work as
+before. A path with a percent sign, or one longer than 255 bytes, also stays
+on the scalar walk, as do other architectures.
+
+Compiled walks hand literal comparisons of 64 bytes or more to libc, which
+selects a vectorized implementation for the CPU. Shorter literals keep the
+inline eight-byte loop.
+
+`LUCKY_ROUTER_SIMD` caps the tier, so one binary can compare them:
+
+```sh
+crystal build benchmarks/performance.cr --release -o /tmp/router-performance
+LUCKY_ROUTER_SIMD=scalar /tmp/router-performance > /tmp/router-scalar.jsonl
+/tmp/router-performance > /tmp/router-simd.jsonl
+python3 benchmarks/compare.py /tmp/router-scalar.jsonl /tmp/router-simd.jsonl
+```
+
+Local results in ns/op on a Ryzen AI 9 HX 375 running Linux with Crystal
+1.22.0. "Before" is the previous release. Each figure is the median of six
+runs in alternating order on one CPU, with five samples of 100,000 requests
+per run. Differences under about 1 ns are within the noise between runs.
+
+| Compiled lookup | Before | SSE2 | AVX2 | AVX-512 |
+|---|---:|---:|---:|---:|
+| REST route, UUID id, `match_payload` | 54.8 | 44.0 | 43.2 | 42.3 |
+| REST route, UUID id, captures | 109.0 | 91.7 | 91.5 | 92.1 |
+| REST route, short id, `match_payload` | 49.5 | 45.3 | 45.1 | 44.3 |
+| REST route, short id, captures | 86.5 | 75.2 | 76.0 | 76.7 |
+| REST miss after the resource | 20.9 | 19.2 | 18.8 | 17.8 |
+| REST exact static hit | 8.4 | 8.5 | 8.4 | 8.2 |
+| One capture | 34.3 | 34.8 | 35.0 | 34.8 |
+| Two captures | 53.7 | 54.4 | 55.5 | 53.7 |
+| Encoded capture | 45.5 | 45.3 | 45.7 | 45.4 |
+| Encoded glob | 52.6 | 53.3 | 53.6 | 52.9 |
+| Early miss | 10.7 | 11.0 | 10.9 | 11.0 |
+| 24-byte compressed prefix | 5.6 | 6.0 | 5.8 | 5.9 |
+| 256-byte compressed prefix | 14.1 | 6.7 | 6.8 | 6.7 |
+| 256-byte indexed path | 44.8 | 34.3 | 34.1 | 34.3 |
+| Mixed traffic | 77.6 | 76.2 | 77.6 | 76.2 |
+
+Routes with long or several dynamic segments gain the most, because the
+scalar scanner's loop exits are hard to predict when segment lengths vary.
+The prefix cases disable the static index to isolate the trie. The wider
+tiers add little over SSE2 because most paths fit in a few 16-byte blocks.
+The scalar tier, which other architectures use, has not been tuned or
+measured on such a machine.
+
+Alternatives measured and not kept:
+
+- Indexing every path before the walk. It was faster still on dynamic routes,
+  but early misses, short prefixes and encoded paths paid 1 to 5 ns for an
+  index they did not use.
+- Recording escapes in the index so encoded paths could use it. The larger
+  index slowed every indexed lookup.
+- Comparing literals of 16 to 63 bytes with SSE2 inline assembly or 128-bit
+  integer compares. Both were slower on exact static hits of varying length.
+- An eight-byte SWAR index for targets without a kernel. It was slower than
+  the scalar walk.
+
 ## Implemented changes
 
 | Audit candidate | Implementation |

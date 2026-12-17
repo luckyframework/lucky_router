@@ -141,6 +141,7 @@ api_cases = {
   "api_static"      => resources.map { |resource| "/api/engine/v2/" + resource },
   "api_static_deep" => resources.map { |resource| "/api/engine/v2/" + resource + "/search/advanced" },
   "api_dynamic"     => resources.map { |resource| "/api/engine/v2/" + resource + "/sys-FYADMGGYSm/details" },
+  "api_uuid"        => resources.map { |resource| "/api/engine/v2/#{resource}/550e8400-e29b-41d4-a716-446655440000/details" },
   "api_miss"        => resources.map { |resource| "/api/engine/v2/" + resource + "x/nothing" },
   "api_short"       => ["/healthz"],
 }
@@ -166,6 +167,20 @@ if api.responds_to?(:compile)
       RouterPerformance.measure("#{label}_payload_#{name}") do
         path = paths[cursor]
         cursor = (cursor + 1) % paths.size
+        (snapshot.match_payload(get, path) || 0).to_u64
+      end
+    end
+  end
+end
+
+if router.responds_to?(:compile)
+  {16, 24, 32, 64, 128, 256}.each do |length|
+    literal = "/" + "a" * (length - 1)
+    long = LuckyRouter::Matcher(Int32).new
+    long.add("get", literal, 1)
+    path = literal.dup
+    {"index" => long.compile, "prefix" => long.compile(static_index: false)}.each do |label, snapshot|
+      RouterPerformance.measure("compiled_#{label}_#{length}") do
         (snapshot.match_payload(get, path) || 0).to_u64
       end
     end

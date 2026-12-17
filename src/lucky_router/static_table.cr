@@ -98,23 +98,33 @@ class LuckyRouter::StaticTable(V)
     lookup(segment.to_unsafe, segment.length)
   end
 
-  @[AlwaysInline]
-  def lookup(pointer : UInt8*, length : Int32) : V?
-    return if length > @max_length || (@lengths >> Math.min(length, 63)) & 1 == 0
+  # Long keys leave before the probe and compare through libc out of line, so
+  # that call does not cost the short path its registers.
+  {% for long in [false, true] %}
+    {% if long %}
+      @[NoInline]
+      protected def lookup_long(pointer : UInt8*, length : Int32) : V?
+    {% else %}
+      @[AlwaysInline]
+      def lookup(pointer : UInt8*, length : Int32) : V?
+        return if length > @max_length || (@lengths >> Math.min(length, 63)) & 1 == 0
+        return lookup_long(pointer, length) if length >= PathSegment::LONG
 
-    hash = ByteHash.hash(pointer, length)
-    tag = (hash >> 32).to_u32!
-    entries = @entries.to_unsafe
-    index = hash.to_i32! & @mask
-    while entry = entries[index]
-      key = entry.key
-      if entry.tag == tag && key.bytesize == length && PathSegment.same_bytes?(key.to_unsafe, pointer, length)
-        return entry.value
+    {% end %}
+      hash = ByteHash.hash(pointer, length)
+      tag = (hash >> 32).to_u32!
+      entries = @entries.to_unsafe
+      index = hash.to_i32! & @mask
+      while entry = entries[index]
+        key = entry.key
+        if entry.tag == tag && key.bytesize == length && PathSegment.{{ long ? "same_long?".id : "same_bytes?".id }}(key.to_unsafe, pointer, length)
+          return entry.value
+        end
+        index = (index &+ 1) & @mask
       end
-      index = (index &+ 1) & @mask
+      nil
     end
-    nil
-  end
+  {% end %}
 end
 
 # A request-method lookup for compiled snapshots. Applications register few

@@ -52,6 +52,120 @@ describe "allocation-conscious matching" do
     router.match_payload("get", "/static/a%2fb").should eq(:encoded)
   end
 
+  it "compares unaligned literals through the last byte of each block" do
+    {0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 65, 127, 128, 129, 256}.each do |length|
+      left = "x" + "a" * length
+      right = Bytes.new(length + 3, 'a'.ord.to_u8)
+      a = left.to_unsafe + 1
+      b = right.to_unsafe + 3
+      LuckyRouter::PathSegment.same_bytes?(a, b, length).should be_true
+      LuckyRouter::PathSegment.same_literal?(a, b, length).should be_true
+      length.times do |index|
+        b[index] = 0_u8
+        LuckyRouter::PathSegment.same_bytes?(a, b, length).should be_false
+        LuckyRouter::PathSegment.same_literal?(a, b, length).should be_false
+        b[index] = 'a'.ord.to_u8
+      end
+    end
+  end
+
+  LuckyRouter::SIMD::Tier.each do |tier|
+    next if tier > LuckyRouter::SIMD.detected
+
+    describe "#{tier} path index" do
+      it "reports the requested tier" do
+        LuckyRouter::Matcher(Symbol).new.compile(simd: tier).simd.should eq(tier)
+      end
+
+      it "marks every slash and the end of the path, and rejects escapes" do
+        kernel = LuckyRouter::SIMD.kernel(tier)
+        random = Random.new(tier.value.to_u64)
+        (0..300).each do |size|
+          4.times do
+            path = String.build do |io|
+              size.times { io << (random.rand(5).zero? ? '/' : ('a'.ord + random.rand(26)).chr) }
+            end
+            slashes = uninitialized LuckyRouter::SIMD::Index
+            unless kernel.index(path, slashes.to_unsafe)
+              # Only the scalar tier and out-of-range sizes may decline.
+              (tier.scalar? || size > LuckyRouter::SIMD::MAX_PATH || (size < 4 && !tier.avx512?)).should be_true
+              next
+            end
+            expected = (0...size).select { |index| path.to_unsafe[index] === '/' } << size
+            found = [] of Int32
+            offset = 0
+            while offset <= size
+              offset = LuckyRouter::SIMD.next_slash(slashes.to_unsafe, offset)
+              found << offset
+              offset += 1
+            end
+            found.should eq(expected)
+
+            next if size.zero?
+            escaped = path.sub(random.rand(size), '%')
+            kernel.index(escaped, slashes.to_unsafe).should be_false
+          end
+        end
+      end
+
+      it "finds captures across unaligned scan blocks" do
+        router = LuckyRouter::Matcher(Symbol).new
+        router.add("get", "/users/:id/details", :show)
+        compiled = router.compile(simd: tier)
+        (1..300).each do |length|
+          prefix = "x" * length
+          {"", "%2F", "%/a", "é"}.each do |suffix|
+            path = "/users/#{prefix}#{suffix}/details"
+            expected = suffix == "%2F" ? "/" : suffix
+            compiled.match!("get", path).params["id"].should eq(prefix + expected)
+            compiled.match_payload("get", path).should eq(:show)
+          end
+        end
+      end
+
+      it "matches exactly as the live router does" do
+        random = Random.new(42_u64 + tier.value)
+        words = ["", "a", "b", "users", "accounts", "a-literal-longer-than-sixteen-bytes", "x" * 40, "a%2Fb", "é"]
+        20.times do
+          router = LuckyRouter::Matcher(Int32).new
+          payload = 0
+          40.times do
+            parts = Array.new(random.rand(1..6)) do |depth|
+              case random.rand(10)
+              when 0..5 then words.sample(random)
+              when 6..7 then ":p#{depth}"
+              when 8    then "?:o#{depth}"
+              else           words.sample(random)
+              end
+            end
+            parts << "*:rest" if random.rand(8).zero?
+            begin
+              payload += 1
+              router.add({"get", "post", "put"}.sample(random), "/" + parts.join('/'), payload)
+            rescue LuckyRouter::DuplicateRouteError | LuckyRouter::InvalidPathError
+            end
+          end
+          snapshots = {router.compile(simd: tier), router.compile(simd: tier, static_index: false)}
+          400.times do
+            segments = Array.new(random.rand(0..7)) do
+              random.rand(3).zero? ? {"1", "value", "%41", "%", "a%", "%2", "users%", "%75sers", "long-" * random.rand(1..12)}.sample(random) : words.sample(random)
+            end
+            path = "/" + segments.join('/') + (random.rand(4).zero? ? "/" : "")
+            {"get", "head", "post", "put", "delete"}.each do |method|
+              live = router.match(method, path)
+              snapshots.each do |snapshot|
+                snapshot.match_payload(method, path).should eq(live.try(&.payload)), "#{method} #{path}"
+                compiled = snapshot.match(method, path)
+                compiled.try(&.payload).should eq(live.try(&.payload)), "#{method} #{path}"
+                compiled.try(&.params.to_h).should eq(live.try(&.params)), "#{method} #{path}"
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
   it "copies glob suffixes with exactly the reader's trailing slash semantics" do
     router = LuckyRouter::Matcher(Symbol).new
     router.add("get", "/files/*:rest", :files)
