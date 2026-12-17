@@ -18,7 +18,9 @@ class LuckyRouter::CompiledMatcher(T)
   # The segment counts of those prefixes, deepest first.
   @jump_depths = [] of Int32
   @kernel : SIMD::Kernel
-  # False for the scalar tier, whose lookups go straight to the scalar walk.
+  # False for the scalar tier and for a snapshot with no dynamic segment or
+  # glob, whose lookups go straight to the scalar walk: comparing literals
+  # needs no segment boundaries.
   @indexed : Bool
 
   # The vector tier this snapshot indexes request paths with.
@@ -26,11 +28,11 @@ class LuckyRouter::CompiledMatcher(T)
     @kernel.tier
   end
 
-  def initialize(root : Fragment(T), *, static_index : Bool = true, simd : SIMD::Tier = SIMD.tier, jump : Bool = true)
+  def initialize(root : Fragment(T), *, static_index : Bool = true, simd : SIMD::Tier = SIMD.tier)
     @kernel = SIMD.kernel(simd)
-    @indexed = !@kernel.tier.scalar?
     @root = Node(T).new(root)
-    if jump && @indexed
+    @indexed = !@kernel.tier.scalar? && @root.branches?
+    if @indexed
       jumps = Hash(String, Tuple(Node(T), Bool)).new
       @root.collect_jumps([] of String, jumps, exclusive: true, root: true)
       unless jumps.empty?
@@ -95,7 +97,7 @@ class LuckyRouter::CompiledMatcher(T)
     # A successful terminal initializes the buffer before captures are
     # recorded while unwinding. A miss never needs to initialize it.
     captures = uninitialized CompiledParams
-    payload = if @indexed
+    payload = if @indexed && path.bytesize >= SIMD::MIN_INDEXED
                 descend_match(path, method, pointerof(captures))
               else
                 @root.find_path_match(path, 0, method, pointerof(captures))
@@ -104,7 +106,7 @@ class LuckyRouter::CompiledMatcher(T)
   end
 
   private def walk_payload(method : String, path : String) : T?
-    if @indexed
+    if @indexed && path.bytesize >= SIMD::MIN_INDEXED
       descend_payload(path, method)
     else
       @root.find_path_payload(path, 0, method)
@@ -114,39 +116,42 @@ class LuckyRouter::CompiledMatcher(T)
   # At most this many prefix depths are probed before the walk from the root.
   JUMP_DEPTHS = 3
 
-  # The walk for a snapshot with a SIMD kernel. Out of line: inlined into
-  # `match`, its frame would be set up before the static index probe and slow
-  # exact static hits.
+  # The lookup for a snapshot with a SIMD kernel and a path long enough to
+  # index. Out of line: inlined into `match`, its frame would be set up
+  # before the static index probe and slow exact static hits.
   #
-  # A jump is tried first. The depth-first walk from the root follows static
-  # children before anything else, so it would reach the same node first and
-  # search the same subtree first; a match found there is the walk's match.
-  # Without one, the walk from the root runs as usual and reuses the index,
-  # unless the jump's flag says that nothing else can match.
+  # A path the kernel indexes tries a jump first. The depth-first walk from
+  # the root follows static children before anything else, so it would reach
+  # the same node first and search the same subtree first; a match found
+  # there is the walk's match. Without one, the indexed walk runs from the
+  # root, unless the jump's flag says that nothing else can match.
+  #
+  # A path the kernel declines, because it is very long or has an escape,
+  # takes the scalar walk, as a short path does without coming here.
   {% for captures in [true, false] %}
+    {% indexed = captures ? "find_indexed_match".id : "find_indexed_payload".id %}
     @[NoInline]
     private def {{ captures ? "descend_match".id : "descend_payload".id }}(path : String, method : String{% if captures %}, bindings : Pointer(CompiledParams){% end %}) : T?
       slashes = uninitialized SIMD::Index
-      use_index = nil
-      if (jumps = @jumps) && path.bytesize >= SIMD::MIN_REMAINDER
-        use_index = @kernel.index(path, slashes.to_unsafe)
-        if use_index
-          @jump_depths.each do |depth|
-            # The slash that ends the first `depth` segments. Prefixes that
-            # run past the index's first word are left to the walk.
-            word = slashes[0]
-            (depth &- 1).times { word &= word &- 1 }
-            next if word == 0
-            stop = word.trailing_zeros_count.to_i32!
-            if jump = jumps.lookup(path.to_unsafe, stop)
-              result = jump[0].{{ captures ? "find_indexed_match".id : "find_indexed_payload".id }}(path, stop &+ 1, method, slashes.to_unsafe{% if captures %}, bindings{% end %})
-              return result if result || jump[1]
-              break
-            end
+      unless @kernel.index(path, slashes.to_unsafe)
+        return @root.{{ captures ? "find_path_match".id : "find_path_payload".id }}(path, 0, method{% if captures %}, bindings{% end %})
+      end
+      if jumps = @jumps
+        @jump_depths.each do |depth|
+          # The slash that ends the first `depth` segments. Prefixes that run
+          # past the index's first word are left to the walk.
+          word = slashes[0]
+          (depth &- 1).times { word &= word &- 1 }
+          next if word == 0
+          stop = word.trailing_zeros_count.to_i32!
+          if jump = jumps.lookup(path.to_unsafe, stop)
+            result = jump[0].{{ indexed }}(path, stop &+ 1, method, slashes.to_unsafe{% if captures %}, bindings{% end %})
+            return result if result || jump[1]
+            break
           end
         end
       end
-      @root.{{ captures ? "enter_match".id : "enter_payload".id }}(path, method, @kernel, slashes.to_unsafe, use_index{% if captures %}, bindings{% end %})
+      @root.{{ indexed }}(path, 0, method, slashes.to_unsafe{% if captures %}, bindings{% end %})
     end
   {% end %}
 
@@ -254,6 +259,11 @@ class LuckyRouter::CompiledMatcher(T)
       !prefix.last.empty? && prefix.none? { |literal| literal.includes?('/') || literal.includes?('%') }
     end
 
+    # Whether this subtree has a dynamic child or a glob.
+    def branches? : Bool
+      !@dynamics.nil? || !@glob.nil? || @static_children.any? { |_, node| node.branches? }
+    end
+
     # Records every node below the root that static edges alone lead to and
     # that has a dynamic child or a glob, under the path that reaches it.
     # `exclusive` is true while no node on the way has had either.
@@ -323,24 +333,9 @@ class LuckyRouter::CompiledMatcher(T)
       StaticTable(Array(Tuple(Slot, Node(T)))).new(index) if index.size > 1
     end
 
-    # `root` generates the entry point for snapshots with a SIMD kernel. It
-    # handles the root level exactly as the scalar walk does, so a lookup that
-    # ends there costs the same, and indexes the path only when it descends
-    # with enough bytes left for the index to pay for itself.
-    {% for flavor in [{true, false}, {false, false}, {true, true}, {false, true}] %}
-      {% captures = flavor[0] %}
-      {% root = flavor[1] %}
+    {% for captures in [true, false] %}
       {% walk = captures ? "find_path_match".id : "find_path_payload".id %}
-      {% indexed = captures ? "find_indexed_match".id : "find_indexed_payload".id %}
-      {% if root %}
-      # `use_index` is nil until a descent decides whether the index serves
-      # this path, or the caller's answer when it has already built it.
-      def {{ captures ? "enter_match".id : "enter_payload".id }}(path : String, method : String, kernel : SIMD::Kernel, slashes : UInt64*, use_index : Bool?{% if captures %}, bindings : Pointer(CompiledParams){% end %}) : T?
-        offset = 0
-        segment_data = nil
-      {% else %}
       def {{ walk }}(path : String, offset : Int32, method : String, {% if captures %}bindings : Pointer(CompiledParams), {% end %}segment_data : Tuple(PathSegment, Int32, Bool)? = nil) : T?
-      {% end %}
         joined_match = false
         if joined = @joined
           length = joined.bytesize
@@ -380,19 +375,9 @@ class LuckyRouter::CompiledMatcher(T)
           decoded = LuckerRouter::PathReader.decode_range(path, offset, segment.length) if encoded
           static = decoded ? static_child(decoded.to_unsafe, decoded.bytesize) : static_child(segment.to_unsafe, segment.length)
           if static
-            {% if root %}
-              if use_index.nil?
-                use_index = path.bytesize &- next_offset >= SIMD::MIN_REMAINDER && kernel.index(path, slashes)
-              end
-              result = if use_index
-                         static.{{ indexed }}(path, next_offset, method, slashes{% if captures %}, bindings{% end %})
-                       else
-                         static.{{ walk }}(path, next_offset, method{% if captures %}, bindings{% end %})
-                       end
-            {% else %}
-              result = static.{{ walk }}(path, next_offset, method{% if captures %}, bindings{% end %})
-            {% end %}
-            return result if result
+            if result = static.{{ walk }}(path, next_offset, method{% if captures %}, bindings{% end %})
+              return result
+            end
           end
         end
         if dynamics = @dynamics.try(&.[method]?)
@@ -408,19 +393,7 @@ class LuckyRouter::CompiledMatcher(T)
           end
           if dynamics
             dynamics.each do |slot, dynamic|
-              {% if root %}
-                if use_index.nil?
-                  use_index = path.bytesize &- next_offset >= SIMD::MIN_REMAINDER && kernel.index(path, slashes)
-                end
-                result = if use_index
-                           dynamic.{{ indexed }}(path, next_offset, method, slashes{% if captures %}, bindings{% end %})
-                         else
-                           dynamic.{{ walk }}(path, next_offset, method, {% if captures %}bindings, {% end %}child_data)
-                         end
-              {% else %}
-                result = dynamic.{{ walk }}(path, next_offset, method, {% if captures %}bindings, {% end %}child_data)
-              {% end %}
-              if result
+              if result = dynamic.{{ walk }}(path, next_offset, method, {% if captures %}bindings, {% end %}child_data)
                 {% if captures %}
                   bindings.value.record(slot, decoded || (encoded ? LuckerRouter::PathReader.decode_range(path, offset, segment.length) : segment.value))
                 {% end %}
@@ -443,8 +416,8 @@ class LuckyRouter::CompiledMatcher(T)
       end
     {% end %}
 
-    # The same walk below the root for a path a SIMD kernel has indexed. Such
-    # a path has no escapes, so nothing is decoded and a segment can only
+    # The same walk for a path a SIMD kernel has indexed. Such a path has no
+    # escapes, so nothing is decoded and a segment can only
     # equal a literal byte for byte. Segment boundaries come from the index.
     {% for captures in [true, false] %}
       {% walk = captures ? "find_indexed_match".id : "find_indexed_payload".id %}

@@ -146,7 +146,7 @@ describe "allocation-conscious matching" do
             rescue LuckyRouter::DuplicateRouteError | LuckyRouter::InvalidPathError
             end
           end
-          snapshots = {router.compile(simd: tier), router.compile(simd: tier, static_index: false), router.compile(simd: tier, static_index: false, jump: false)}
+          snapshots = {router.compile(simd: tier), router.compile(simd: tier, static_index: false)}
           400.times do
             segments = Array.new(random.rand(0..7)) do
               random.rand(3).zero? ? {"1", "value", "%41", "%", "a%", "%2", "users%", "%75sers", "long-" * random.rand(1..12)}.sample(random) : words.sample(random)
@@ -176,7 +176,7 @@ describe "allocation-conscious matching" do
     # A prefix that ends with an empty segment.
     router.add("get", "/files/directory-tree/", :tree)
     router.add("get", "/files/directory-tree//:name", :empty)
-    {router.compile, router.compile(static_index: false), router.compile(jump: false)}.each do |compiled|
+    {router.compile, router.compile(static_index: false), router.compile(simd: :scalar)}.each do |compiled|
       {
         "/api/v2/users/0123456789abcdef",
         "/api/v2/users/0123456789abcdef/details",

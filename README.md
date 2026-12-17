@@ -85,8 +85,9 @@ keeps the exact static index enabled.
 
 A snapshot also picks a SIMD kernel for the CPU it is running on (SSE2, AVX2
 or AVX-512 on x86-64, NEON on ARM64) and uses it to find the segment
-boundaries of longer request paths in one pass. Results are the same on every
-tier; other architectures use the scalar walk. Set `LUCKY_ROUTER_SIMD=scalar`
+boundaries of longer request paths in one pass. Knowing them, a lookup jumps
+over a route's static prefix with one table probe instead of walking it
+segment by segment. Results are the same on every tier; other architectures use the scalar walk. Set `LUCKY_ROUTER_SIMD=scalar`
 (or `sse2`, `avx2` on x86-64) to cap the tier for a process, or pass
 `router.compile(simd: :scalar)` for one snapshot; `snapshot.simd` reports the
 tier in use.

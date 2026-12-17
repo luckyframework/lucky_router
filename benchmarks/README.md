@@ -32,11 +32,11 @@ and the register state the OS saves: SSE2, AVX2, or AVX-512BW/VL in its
 scans a whole path once and writes one bit per slash into a 256-bit index, so
 the walk finds each segment boundary with a shift and a bit count.
 
-A lookup handles the root level with the scalar scanner and builds the index
-only when it descends with at least 16 path bytes left. Lookups that end at
-the root, short paths, and exact static hits therefore do the same work as
-before. A path with a percent sign, or one longer than 255 bytes, also stays
-on the scalar walk, as do other architectures.
+A lookup builds the index for a path of at least 16 bytes, after the exact
+static index has missed, and only in a snapshot that has a dynamic segment or
+a glob. Exact static hits and short paths therefore do the same work as
+before. A path with a percent sign, or one longer than 255 bytes, takes the
+scalar walk, as do other architectures.
 
 NEON has no instruction that packs a comparison into one bit per byte, so its
 kernel keeps one distinct bit of each matching byte and folds neighbouring
@@ -56,6 +56,10 @@ LUCKY_ROUTER_SIMD=scalar /tmp/router-performance > /tmp/router-scalar.jsonl
 /tmp/router-performance > /tmp/router-simd.jsonl
 python3 benchmarks/compare.py /tmp/router-scalar.jsonl /tmp/router-simd.jsonl
 ```
+
+The x86-64 results below were measured before prefix jumps existed, when the
+root level was scanned without the index and the index was built on the first
+descent. They have not been repeated since.
 
 Local results in ns/op on a Ryzen AI 9 HX 375 running Linux with Crystal
 1.22.0. "Before" is the previous release. Each figure is the median of six
@@ -125,40 +129,53 @@ walk from the root down to that node.
 The walk from the root follows static children first, so it would reach the
 same node first; a match below it is the walk's match. When no node on the
 way has a dynamic child or a glob, nothing else can match and a miss below
-the node is final. Otherwise the walk from the root runs and reuses the
-index. A snapshot probes at most the three deepest prefix depths, and only
-for paths of at least 16 bytes. `router.compile(jump: false)` turns the
-table off.
+the node is final. Otherwise the indexed walk runs from the root. A snapshot
+probes at most the three deepest prefix depths.
 
 Method names are also compared inline rather than with `String#==`, which
 calls libc whenever the request's method is not the same object as the
 registered one.
 
-Apple M4 Pro, macOS, Crystal 1.22.1, medians of nine alternating runs. "NEON"
-is the kernel alone, as in the table above.
+Apple M4 Pro, macOS, Crystal 1.22.1. "NEON" is the kernel alone, as in the
+table above, and both columns are medians of alternating runs, 27 and nine.
 
-| Compiled lookup | NEON | Inline methods | With jumps |
-|---|---:|---:|---:|
-| REST route, UUID id, `match_payload` | 41.9 | 36.0 | 29.4 |
-| REST route, UUID id, captures | 72.5 | 71.9 | 61.3 |
-| REST route, short id, `match_payload` | 42.8 | 37.7 | 31.1 |
-| REST route, short id, captures | 67.0 | 61.0 | 48.9 |
-| REST miss after the resource | 21.6 | 19.6 | 21.4 |
-| REST exact static hit | 9.1 | 8.0 | 7.9 |
-| Two captures | 45.3 | 47.3 | 41.3 |
-| Glob | 33.7 | 34.2 | 28.4 |
-| Late miss | 25.0 | 25.1 | 20.5 |
-| Early miss | 11.2 | 11.2 | 13.7 |
-| Mixed traffic | 59.7 | 60.8 | 59.0 |
+| Compiled lookup | NEON | With jumps |
+|---|---:|---:|
+| REST route, UUID id, `match_payload` | 41.5 | 31.1 |
+| REST route, UUID id, captures | 73.1 | 63.0 |
+| REST route, short id, `match_payload` | 42.9 | 32.0 |
+| REST route, short id, captures | 66.9 | 51.5 |
+| REST miss after the resource | 21.1 | 21.3 |
+| REST exact static hit | 9.2 | 8.3 |
+| One capture | 29.7 | 32.4 |
+| Two captures | 45.6 | 43.9 |
+| Glob | 33.9 | 31.1 |
+| Encoded capture | 37.7 | 39.0 |
+| Encoded glob | 49.4 | 53.5 |
+| Late miss | 24.0 | 22.1 |
+| Early miss | 11.2 | 12.3 |
+| 24-byte compressed prefix | 7.3 | 6.6 |
+| 256-byte compressed prefix | 12.6 | 11.3 |
+| Mixed traffic | 59.7 | 61.4 |
 
-An early miss pays for an index and a probe that find nothing, about 2.5 ns.
-The jump has only been measured with the NEON kernel.
+Routes with a static prefix before their first dynamic segment gain the most.
+The inline method comparison accounts for about half of that, and for the
+gain on static hits. An early miss pays about 1 ns for an index that finds
+nothing. Paths under 16 bytes and encoded paths take the scalar walk and are
+1 to 4 ns slower than with the kernel alone, where the root level had its own
+entry point. Jumps have only been measured with the NEON kernel.
+
+The `/healthz` `match_payload` case reads 9.7 ns against 7.2 in the harness
+while its `match` twin improves from 8.0 to 6.5. The same lookup with a fixed
+path string measures 5.5 ns against 7.2, so the harness figure comes from the
+loop around the lookup rather than the lookup.
 
 Alternatives measured and not kept:
 
-- Indexing every path before the walk. It was faster still on dynamic routes,
-  but early misses, short prefixes and encoded paths paid 1 to 5 ns for an
-  index they did not use.
+- Building the index only on the first descent below the root, with the root
+  level scanned by the scalar walk. This was the first design. It spared an
+  early miss the index, but a jump needs the index before the root is read,
+  and the jump is worth more.
 - Recording escapes in the index so encoded paths could use it. The larger
   index slowed every indexed lookup.
 - Comparing literals of 16 to 63 bytes with SSE2 inline assembly or 128-bit

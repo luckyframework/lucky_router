@@ -26,9 +26,9 @@ module LuckyRouter::SIMD
   alias Index = StaticArray(UInt64, 4)
 
   # Building the index costs a few vector operations. A lookup only builds
-  # it when at least this many path bytes remain below the root level, where
-  # skipping the scalar scanner repays that.
-  MIN_REMAINDER = 16
+  # it for a path of at least this many bytes, where a jump over the path's
+  # static prefix and skipping the scalar scanner repay that.
+  MIN_INDEXED = 16
 
   SLASHES  = 0x2f2f2f2f_u32
   PERCENTS = 0x25252525_u32
