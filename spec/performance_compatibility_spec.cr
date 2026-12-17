@@ -70,7 +70,7 @@ describe "allocation-conscious matching" do
   end
 
   LuckyRouter::SIMD::Tier.each do |tier|
-    next if tier > LuckyRouter::SIMD.detected
+    next unless LuckyRouter::SIMD.available?(tier)
 
     describe "#{tier} path index" do
       it "reports the requested tier" do
@@ -88,7 +88,8 @@ describe "allocation-conscious matching" do
             slashes = uninitialized LuckyRouter::SIMD::Index
             unless kernel.index(path, slashes.to_unsafe)
               # Only the scalar tier and out-of-range sizes may decline.
-              (tier.scalar? || size > LuckyRouter::SIMD::MAX_PATH || (size < 4 && !tier.avx512?)).should be_true
+              shortest = tier.neon? ? 16 : (tier.avx512? ? 0 : 4)
+              (tier.scalar? || size > LuckyRouter::SIMD::MAX_PATH || size < shortest).should be_true
               next
             end
             expected = (0...size).select { |index| path.to_unsafe[index] === '/' } << size

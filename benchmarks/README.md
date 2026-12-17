@@ -28,15 +28,21 @@ or benchmark cases differ. Timings from shared CI runners are review signals.
 
 On x86-64 a compiled snapshot selects a kernel when it is built, from CPUID
 and the register state the OS saves: SSE2, AVX2, or AVX-512BW/VL in its
-256-bit form. The kernel scans a whole path once and writes one bit per slash
-into a 256-bit index, so the walk finds each segment boundary with a shift
-and a bit count.
+256-bit form. On ARM64 it uses NEON, which every such CPU has. The kernel
+scans a whole path once and writes one bit per slash into a 256-bit index, so
+the walk finds each segment boundary with a shift and a bit count.
 
 A lookup handles the root level with the scalar scanner and builds the index
 only when it descends with at least 16 path bytes left. Lookups that end at
 the root, short paths, and exact static hits therefore do the same work as
 before. A path with a percent sign, or one longer than 255 bytes, also stays
 on the scalar walk, as do other architectures.
+
+NEON has no instruction that packs a comparison into one bit per byte, so its
+kernel keeps one distinct bit of each matching byte and folds neighbouring
+bytes together with pairwise adds. It scans in 16, 32 or 64-byte blocks
+chosen by the path's length, and the last block overlaps the one before it
+instead of reading past the path.
 
 Compiled walks hand literal comparisons of 64 bytes or more to libc, which
 selects a vectorized implementation for the CPU. Shorter literals keep the
@@ -78,8 +84,34 @@ Routes with long or several dynamic segments gain the most, because the
 scalar scanner's loop exits are hard to predict when segment lengths vary.
 The prefix cases disable the static index to isolate the trie. The wider
 tiers add little over SSE2 because most paths fit in a few 16-byte blocks.
-The scalar tier, which other architectures use, has not been tuned or
-measured on such a machine.
+
+The same cases on an Apple M4 Pro running macOS with Crystal 1.22.1. "Scalar"
+is the scalar walk of this change, which was all ARM64 had before the NEON
+kernel. Each figure is the median of twelve runs in
+alternating order (six for "Before"), with five samples of 100,000 requests
+per run. Differences under about 0.5 ns are within the noise between runs.
+
+| Compiled lookup | Before | Scalar | NEON |
+|---|---:|---:|---:|
+| REST route, UUID id, `match_payload` | 55.7 | 56.3 | 40.6 |
+| REST route, UUID id, captures | 86.2 | 87.2 | 72.2 |
+| REST route, short id, `match_payload` | 51.7 | 53.1 | 41.9 |
+| REST route, short id, captures | 72.5 | 75.4 | 65.4 |
+| REST miss after the resource | 23.1 | 23.5 | 21.6 |
+| REST exact static hit | 9.0 | 9.0 | 9.0 |
+| One capture | 28.9 | 31.0 | 28.9 |
+| Two captures | 44.0 | 45.9 | 45.0 |
+| Encoded capture | 36.6 | 38.8 | 36.5 |
+| Encoded glob | 47.9 | 50.0 | 48.7 |
+| Early miss | 10.8 | 11.5 | 11.2 |
+| 24-byte compressed prefix | 7.0 | 7.6 | 7.3 |
+| 256-byte compressed prefix | 14.9 | 12.4 | 12.2 |
+| 256-byte indexed path | 34.0 | 30.0 | 29.8 |
+| Mixed traffic | 61.1 | 59.9 | 58.8 |
+
+The gain is again on routes with dynamic segments below the root. The long
+literal cases gain from the libc comparison on both tiers, not from NEON.
+Architectures without a kernel use the scalar tier.
 
 Alternatives measured and not kept:
 

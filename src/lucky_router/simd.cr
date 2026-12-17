@@ -10,12 +10,14 @@
 # The kernels are inline assembly because Crystal has no vector types. The
 # assembler accepts AVX instructions in any function, so a kernel must only be
 # reached after `detect` has confirmed that the CPU and the OS support it.
+# NEON is part of the AArch64 baseline and needs no detection.
 module LuckyRouter::SIMD
   enum Tier : UInt8
     Scalar
     SSE2
     AVX2
     AVX512
+    NEON
   end
 
   # The index covers this many path bytes plus one sentinel bit at the end.
@@ -35,22 +37,35 @@ module LuckyRouter::SIMD
   class_getter(detected : Tier) { detect }
 
   # The tier new snapshots use: the detected one, unless `LUCKY_ROUTER_SIMD`
-  # names a narrower tier (`scalar`, `sse2`, `avx2` or `avx512`).
+  # names another tier this CPU can run (`scalar`, `sse2`, `avx2`, `avx512`
+  # or `neon`).
   class_getter(tier : Tier) do
     requested = ENV["LUCKY_ROUTER_SIMD"]?.try { |name| Tier.parse?(name) }
-    requested && requested < detected ? requested : detected
+    requested && available?(requested) ? requested : detected
+  end
+
+  # Whether this CPU and OS can run `tier`. The x86-64 tiers are ordered, so
+  # each one implies those below it; NEON is the only AArch64 kernel.
+  def self.available?(tier : Tier) : Bool
+    {% if flag?(:x86_64) && !flag?(:interpreted) %}
+      !tier.neon? && tier <= detected
+    {% else %}
+      tier.scalar? || tier == detected
+    {% end %}
   end
 
   # A tier the CPU cannot run falls back to the widest one it can.
   def self.kernel(tier : Tier = self.tier) : Kernel
-    tier = detected if tier > detected
+    tier = detected unless available?(tier)
     {% if flag?(:x86_64) && !flag?(:interpreted) %}
       case tier
-      in .avx512? then AVX512.new
-      in .avx2?   then AVX2.new
-      in .sse2?   then SSE2.new
-      in .scalar? then Scalar.new
+      in .avx512?         then AVX512.new
+      in .avx2?           then AVX2.new
+      in .sse2?           then SSE2.new
+      in .scalar?, .neon? then Scalar.new
       end
+    {% elsif flag?(:aarch64) && !flag?(:interpreted) %}
+      tier.neon? ? NEON.new : Scalar.new
     {% else %}
       Scalar.new
     {% end %}
@@ -316,6 +331,158 @@ module LuckyRouter::SIMD
       high = uninitialized UInt32
       asm("xgetbv" : "={eax}"(low), "={edx}"(high) : "{ecx}"(0_u32))
       (high.to_u64 << 32) | low.to_u64
+    end
+  {% elsif flag?(:aarch64) && !flag?(:interpreted) %}
+    # NEON has no instruction that packs a comparison into one bit per byte.
+    # Each kernel block keeps one distinct bit of every matching byte and
+    # folds neighbours together with pairwise adds until a block's bits fill
+    # the low end of the register.
+    #
+    # Blocks overlap rather than read past the path: the last block of each
+    # size class ends at the path's last byte, and the bits it shares with an
+    # earlier block agree. A path shorter than one 16-byte block stays scalar;
+    # the compiled walk does not index such a path anyway.
+    struct NEON < Kernel
+      MIN_PATH = 16
+
+      def tier : Tier
+        Tier::NEON
+      end
+
+      def index(path : String, slashes : UInt64*) : Bool
+        size = path.bytesize
+        return false if size > MAX_PATH || size < MIN_PATH
+        bytes = path.to_unsafe
+        sentinel = 1_u64.unsafe_shl(size & 63)
+        if size < 32
+          low, percent_low = SIMD.masks16(bytes)
+          high, percent_high = SIMD.masks16(bytes + size - 16)
+          slashes[0] = low | high.unsafe_shl(size &- 16) | sentinel
+          return (percent_low | percent_high) == 0
+        end
+        if size < 64
+          low, percent_low = SIMD.masks32(bytes)
+          high, percent_high = SIMD.masks32(bytes + size - 32)
+          slashes[0] = low | high.unsafe_shl(size &- 32) | sentinel
+          return (percent_low | percent_high) == 0
+        end
+        percents = 0_u64
+        done = 0
+        while size &- done >= 64
+          word, percent = SIMD.masks64(bytes + done)
+          slashes[done >> 6] = word
+          percents |= percent
+          done &+= 64
+        end
+        # The last word holds the path's final `size & 63` bytes, which are
+        # the top bits of the block that ends at the last byte. The split
+        # shift leaves nothing when the path ends on a word boundary.
+        word, percent = SIMD.masks64(bytes + size - 64)
+        slashes[done >> 6] = word.unsafe_shr(1).unsafe_shr(63 &- (size & 63)) | sentinel
+        (percents | percent) == 0
+      end
+    end
+
+    # 0x01 to 0x80 in each eight bytes: the bit a matching byte keeps.
+    BITS = 0x8040201008040201_u64
+
+    # One bit per byte of a 16-byte block that is a slash, and a value that
+    # is non-zero when the block holds a percent sign.
+    @[AlwaysInline]
+    protected def self.masks16(pointer : UInt8*) : {UInt64, UInt64}
+      slash = uninitialized UInt64
+      percent = uninitialized UInt64
+      asm(
+        "ldr q0, [$2]
+         movi v4.16b, #0x2f
+         movi v5.16b, #0x25
+         dup v6.2d, $3
+         cmeq v16.16b, v0.16b, v5.16b
+         cmeq v0.16b, v0.16b, v4.16b
+         and v0.16b, v0.16b, v6.16b
+         addp v0.16b, v0.16b, v0.16b
+         addp v0.16b, v0.16b, v0.16b
+         addp v0.16b, v0.16b, v0.16b
+         umov ${0:w}, v0.h[0]
+         shrn v16.8b, v16.8h, #4
+         fmov $1, d16"
+              : "=&r"(slash), "=&r"(percent)
+              : "r"(pointer), "r"(BITS)
+              : "v0", "v4", "v5", "v6", "v16", "memory"
+      )
+      {slash, percent}
+    end
+
+    @[AlwaysInline]
+    protected def self.masks32(pointer : UInt8*) : {UInt64, UInt64}
+      slash = uninitialized UInt64
+      percent = uninitialized UInt64
+      asm(
+        "ldp q0, q1, [$2]
+         movi v4.16b, #0x2f
+         movi v5.16b, #0x25
+         dup v6.2d, $3
+         cmeq v16.16b, v0.16b, v5.16b
+         cmeq v17.16b, v1.16b, v5.16b
+         cmeq v0.16b, v0.16b, v4.16b
+         cmeq v1.16b, v1.16b, v4.16b
+         orr v16.16b, v16.16b, v17.16b
+         and v0.16b, v0.16b, v6.16b
+         and v1.16b, v1.16b, v6.16b
+         addp v0.16b, v0.16b, v1.16b
+         addp v0.16b, v0.16b, v0.16b
+         addp v0.16b, v0.16b, v0.16b
+         fmov ${0:w}, s0
+         shrn v16.8b, v16.8h, #4
+         fmov $1, d16"
+              : "=&r"(slash), "=&r"(percent)
+              : "r"(pointer), "r"(BITS)
+              : "v0", "v1", "v4", "v5", "v6", "v16", "v17", "memory"
+      )
+      {slash, percent}
+    end
+
+    @[AlwaysInline]
+    protected def self.masks64(pointer : UInt8*) : {UInt64, UInt64}
+      slash = uninitialized UInt64
+      percent = uninitialized UInt64
+      asm(
+        "ldp q0, q1, [$2]
+         ldp q2, q3, [$2, #32]
+         movi v4.16b, #0x2f
+         movi v5.16b, #0x25
+         dup v6.2d, $3
+         cmeq v16.16b, v0.16b, v5.16b
+         cmeq v17.16b, v1.16b, v5.16b
+         cmeq v18.16b, v2.16b, v5.16b
+         cmeq v19.16b, v3.16b, v5.16b
+         cmeq v0.16b, v0.16b, v4.16b
+         cmeq v1.16b, v1.16b, v4.16b
+         cmeq v2.16b, v2.16b, v4.16b
+         cmeq v3.16b, v3.16b, v4.16b
+         orr v16.16b, v16.16b, v17.16b
+         orr v18.16b, v18.16b, v19.16b
+         orr v16.16b, v16.16b, v18.16b
+         and v0.16b, v0.16b, v6.16b
+         and v1.16b, v1.16b, v6.16b
+         and v2.16b, v2.16b, v6.16b
+         and v3.16b, v3.16b, v6.16b
+         addp v0.16b, v0.16b, v1.16b
+         addp v2.16b, v2.16b, v3.16b
+         addp v0.16b, v0.16b, v2.16b
+         addp v0.16b, v0.16b, v0.16b
+         fmov $0, d0
+         shrn v16.8b, v16.8h, #4
+         fmov $1, d16"
+              : "=&r"(slash), "=&r"(percent)
+              : "r"(pointer), "r"(BITS)
+              : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v16", "v17", "v18", "v19", "memory"
+      )
+      {slash, percent}
+    end
+
+    private def self.detect : Tier
+      Tier::NEON
     end
   {% else %}
     private def self.detect : Tier
