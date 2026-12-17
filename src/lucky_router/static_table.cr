@@ -147,9 +147,16 @@ struct LuckyRouter::MethodMap(V)
       return hash[method]?
     end
     @entries.each do |name, value|
-      return value if name == method
+      return value if MethodMap.same?(name, method)
     end
     nil
+  end
+
+  # Method names are a few bytes, so comparing them inline beats String#==,
+  # which calls libc whenever the two are not the same object.
+  @[AlwaysInline]
+  protected def self.same?(name : String, method : String) : Bool
+    name.same?(method) || (name.bytesize == method.bytesize && PathSegment.same_bytes?(name.to_unsafe, method.to_unsafe, name.bytesize))
   end
 
   def keys : Array(String)

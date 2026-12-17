@@ -6,6 +6,17 @@ class LuckyRouter::CompiledMatcher(T)
   # One exact-path table per method: choosing the method first lets each probe
   # hash only the path, with no tuple key or seeded hasher.
   @static_routes : MethodMap(StaticTable(T))?
+  # Static prefixes that end where a node has a dynamic child or a glob,
+  # mapped to that node. With a path's slashes indexed, the end of its first
+  # few segments is known without scanning, so one probe of this table
+  # replaces the walk from the root down to that node.
+  #
+  # The flag is true when no node on the way from the root has a dynamic
+  # child or a glob. Then nothing else can match a path with that prefix, and
+  # a miss below the node is final.
+  @jumps : StaticTable(Tuple(Node(T), Bool))?
+  # The segment counts of those prefixes, deepest first.
+  @jump_depths = [] of Int32
   @kernel : SIMD::Kernel
   # False for the scalar tier, whose lookups go straight to the scalar walk.
   @indexed : Bool
@@ -15,10 +26,18 @@ class LuckyRouter::CompiledMatcher(T)
     @kernel.tier
   end
 
-  def initialize(root : Fragment(T), *, static_index : Bool = true, simd : SIMD::Tier = SIMD.tier)
+  def initialize(root : Fragment(T), *, static_index : Bool = true, simd : SIMD::Tier = SIMD.tier, jump : Bool = true)
     @kernel = SIMD.kernel(simd)
     @indexed = !@kernel.tier.scalar?
     @root = Node(T).new(root)
+    if jump && @indexed
+      jumps = Hash(String, Tuple(Node(T), Bool)).new
+      @root.collect_jumps([] of String, jumps, exclusive: true, root: true)
+      unless jumps.empty?
+        @jump_depths = jumps.keys.map { |prefix| prefix.count('/') + 1 }.uniq!.sort!.reverse!.first(JUMP_DEPTHS)
+        @jumps = StaticTable(Tuple(Node(T), Bool)).new(jumps.select { |prefix, _| @jump_depths.includes?(prefix.count('/') + 1) })
+      end
+    end
     if static_index
       routes = Hash(String, Hash(String, T)).new
       index_static(root, routes)
@@ -77,7 +96,7 @@ class LuckyRouter::CompiledMatcher(T)
     # recorded while unwinding. A miss never needs to initialize it.
     captures = uninitialized CompiledParams
     payload = if @indexed
-                @root.enter_match(path, method, @kernel, pointerof(captures))
+                descend_match(path, method, pointerof(captures))
               else
                 @root.find_path_match(path, 0, method, pointerof(captures))
               end
@@ -86,11 +105,50 @@ class LuckyRouter::CompiledMatcher(T)
 
   private def walk_payload(method : String, path : String) : T?
     if @indexed
-      @root.enter_payload(path, method, @kernel)
+      descend_payload(path, method)
     else
       @root.find_path_payload(path, 0, method)
     end
   end
+
+  # At most this many prefix depths are probed before the walk from the root.
+  JUMP_DEPTHS = 3
+
+  # The walk for a snapshot with a SIMD kernel. Out of line: inlined into
+  # `match`, its frame would be set up before the static index probe and slow
+  # exact static hits.
+  #
+  # A jump is tried first. The depth-first walk from the root follows static
+  # children before anything else, so it would reach the same node first and
+  # search the same subtree first; a match found there is the walk's match.
+  # Without one, the walk from the root runs as usual and reuses the index,
+  # unless the jump's flag says that nothing else can match.
+  {% for captures in [true, false] %}
+    @[NoInline]
+    private def {{ captures ? "descend_match".id : "descend_payload".id }}(path : String, method : String{% if captures %}, bindings : Pointer(CompiledParams){% end %}) : T?
+      slashes = uninitialized SIMD::Index
+      use_index = nil
+      if (jumps = @jumps) && path.bytesize >= SIMD::MIN_REMAINDER
+        use_index = @kernel.index(path, slashes.to_unsafe)
+        if use_index
+          @jump_depths.each do |depth|
+            # The slash that ends the first `depth` segments. Prefixes that
+            # run past the index's first word are left to the walk.
+            word = slashes[0]
+            (depth &- 1).times { word &= word &- 1 }
+            next if word == 0
+            stop = word.trailing_zeros_count.to_i32!
+            if jump = jumps.lookup(path.to_unsafe, stop)
+              result = jump[0].{{ captures ? "find_indexed_match".id : "find_indexed_payload".id }}(path, stop &+ 1, method, slashes.to_unsafe{% if captures %}, bindings{% end %})
+              return result if result || jump[1]
+              break
+            end
+          end
+        end
+      end
+      @root.{{ captures ? "enter_match".id : "enter_payload".id }}(path, method, @kernel, slashes.to_unsafe, use_index{% if captures %}, bindings{% end %})
+    end
+  {% end %}
 
   @[AlwaysInline]
   private def static_payload(method : String, path : String) : T?
@@ -118,6 +176,7 @@ class LuckyRouter::CompiledMatcher(T)
     @capture_layout : Layout?
     @has_children : Bool
     getter methods : Array(String)
+    @static_children = [] of Tuple(String, Node(T))
 
     def initialize(fragment : Fragment(T), capture_slots = [] of Slot)
       # Collapse runs with no terminal, dynamic sibling, or glob. Such nodes
@@ -153,6 +212,7 @@ class LuckyRouter::CompiledMatcher(T)
       end
       return false if statics.empty?
 
+      @static_children = statics
       if statics.size <= STATIC_SCAN_LIMIT
         @static_list = statics
       else
@@ -192,6 +252,28 @@ class LuckyRouter::CompiledMatcher(T)
     # comparison ending at the path's end would not require.
     private def joinable?(prefix : Array(String)) : Bool
       !prefix.last.empty? && prefix.none? { |literal| literal.includes?('/') || literal.includes?('%') }
+    end
+
+    # Records every node below the root that static edges alone lead to and
+    # that has a dynamic child or a glob, under the path that reaches it.
+    # `exclusive` is true while no node on the way has had either.
+    #
+    # A prefix that ends with an empty literal is left out. A path's final
+    # slash does not start an empty segment, so a path equal to such a prefix
+    # has one segment fewer than the prefix has literals.
+    def collect_jumps(chain : Array(String), jumps : Hash(String, Tuple(Node(T), Bool)), exclusive : Bool, root = false) : Nil
+      branches = !@dynamics.nil? || !@glob.nil?
+      if !root && branches && !chain.last.empty? && chain.none? { |literal| literal.includes?('/') || literal.includes?('%') }
+        jumps[chain.join('/')] = {self, exclusive}
+      end
+      depth = chain.size
+      @prefix.try &.each { |literal| chain << literal }
+      @static_children.each do |literal, node|
+        chain << literal
+        node.collect_jumps(chain, jumps, exclusive && !branches)
+        chain.pop
+      end
+      chain.pop(chain.size - depth)
     end
 
     @[AlwaysInline]
@@ -251,15 +333,11 @@ class LuckyRouter::CompiledMatcher(T)
       {% walk = captures ? "find_path_match".id : "find_path_payload".id %}
       {% indexed = captures ? "find_indexed_match".id : "find_indexed_payload".id %}
       {% if root %}
-      # Out of line: inlined into `match`, its frame would be set up before
-      # the static index probe and slow exact static hits.
-      @[NoInline]
-      def {{ captures ? "enter_match".id : "enter_payload".id }}(path : String, method : String, kernel : SIMD::Kernel{% if captures %}, bindings : Pointer(CompiledParams){% end %}) : T?
+      # `use_index` is nil until a descent decides whether the index serves
+      # this path, or the caller's answer when it has already built it.
+      def {{ captures ? "enter_match".id : "enter_payload".id }}(path : String, method : String, kernel : SIMD::Kernel, slashes : UInt64*, use_index : Bool?{% if captures %}, bindings : Pointer(CompiledParams){% end %}) : T?
         offset = 0
         segment_data = nil
-        slashes = uninitialized SIMD::Index
-        # Nil until a descent decides whether the index serves this path.
-        use_index = nil
       {% else %}
       def {{ walk }}(path : String, offset : Int32, method : String, {% if captures %}bindings : Pointer(CompiledParams), {% end %}segment_data : Tuple(PathSegment, Int32, Bool)? = nil) : T?
       {% end %}
@@ -304,10 +382,10 @@ class LuckyRouter::CompiledMatcher(T)
           if static
             {% if root %}
               if use_index.nil?
-                use_index = path.bytesize &- next_offset >= SIMD::MIN_REMAINDER && kernel.index(path, slashes.to_unsafe)
+                use_index = path.bytesize &- next_offset >= SIMD::MIN_REMAINDER && kernel.index(path, slashes)
               end
               result = if use_index
-                         static.{{ indexed }}(path, next_offset, method, slashes.to_unsafe{% if captures %}, bindings{% end %})
+                         static.{{ indexed }}(path, next_offset, method, slashes{% if captures %}, bindings{% end %})
                        else
                          static.{{ walk }}(path, next_offset, method{% if captures %}, bindings{% end %})
                        end
@@ -332,10 +410,10 @@ class LuckyRouter::CompiledMatcher(T)
             dynamics.each do |slot, dynamic|
               {% if root %}
                 if use_index.nil?
-                  use_index = path.bytesize &- next_offset >= SIMD::MIN_REMAINDER && kernel.index(path, slashes.to_unsafe)
+                  use_index = path.bytesize &- next_offset >= SIMD::MIN_REMAINDER && kernel.index(path, slashes)
                 end
                 result = if use_index
-                           dynamic.{{ indexed }}(path, next_offset, method, slashes.to_unsafe{% if captures %}, bindings{% end %})
+                           dynamic.{{ indexed }}(path, next_offset, method, slashes{% if captures %}, bindings{% end %})
                          else
                            dynamic.{{ walk }}(path, next_offset, method, {% if captures %}bindings, {% end %}child_data)
                          end

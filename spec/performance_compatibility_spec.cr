@@ -146,7 +146,7 @@ describe "allocation-conscious matching" do
             rescue LuckyRouter::DuplicateRouteError | LuckyRouter::InvalidPathError
             end
           end
-          snapshots = {router.compile(simd: tier), router.compile(simd: tier, static_index: false)}
+          snapshots = {router.compile(simd: tier), router.compile(simd: tier, static_index: false), router.compile(simd: tier, static_index: false, jump: false)}
           400.times do
             segments = Array.new(random.rand(0..7)) do
               random.rand(3).zero? ? {"1", "value", "%41", "%", "a%", "%2", "users%", "%75sers", "long-" * random.rand(1..12)}.sample(random) : words.sample(random)
@@ -164,6 +164,39 @@ describe "allocation-conscious matching" do
           end
         end
       end
+    end
+  end
+
+  it "jumps over a static prefix only where the walk from the root would match" do
+    router = LuckyRouter::Matcher(Symbol).new
+    router.add("get", "/api/v2/users/:id", :user)
+    router.add("get", "/api/v2/users/:id/details", :details)
+    # Reached only by backing out of the static prefix above.
+    router.add("get", "/api/:version/users/:id/archive", :archive)
+    # A prefix that ends with an empty segment.
+    router.add("get", "/files/directory-tree/", :tree)
+    router.add("get", "/files/directory-tree//:name", :empty)
+    {router.compile, router.compile(static_index: false), router.compile(jump: false)}.each do |compiled|
+      {
+        "/api/v2/users/0123456789abcdef",
+        "/api/v2/users/0123456789abcdef/details",
+        "/api/v2/users/0123456789abcdef/archive",
+        "/api/v2/users/0123456789abcdef/missing",
+        "/api/v2/users/",
+        "/api/v2/accounts/0123456789abcdef",
+        "/files/directory-tree//readme",
+        "/files/directory-tree/",
+        "/files/directory-tree//",
+      }.each do |path|
+        live = router.match("get", path)
+        compiled.match_payload("get", path).should eq(live.try(&.payload)), path
+        found = compiled.match("get", path)
+        found.try(&.payload).should eq(live.try(&.payload)), path
+        found.try(&.params.to_h).should eq(live.try(&.params)), path
+        compiled.match_payload("post", path).should be_nil
+      end
+      compiled.match!("get", "/api/v2/users/0123456789abcdef/archive").params["version"].should eq("v2")
+      compiled.match_payload("get", "/files/directory-tree/").should eq(:tree)
     end
   end
 

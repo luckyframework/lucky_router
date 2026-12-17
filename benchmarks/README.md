@@ -113,6 +113,47 @@ The gain is again on routes with dynamic segments below the root. The long
 literal cases gain from the libc comparison on both tiers, not from NEON.
 Architectures without a kernel use the scalar tier.
 
+### Prefix jumps
+
+A walk from the root visits one node per segment, and each visit waits on the
+loads of the one before. With the slashes indexed, the end of a path's first
+few segments is known without scanning, so a snapshot also keeps a table of
+the static prefixes that end where a node has a dynamic child or a glob,
+`/api/engine/v2/users` for example. One probe of that table replaces the
+walk from the root down to that node.
+
+The walk from the root follows static children first, so it would reach the
+same node first; a match below it is the walk's match. When no node on the
+way has a dynamic child or a glob, nothing else can match and a miss below
+the node is final. Otherwise the walk from the root runs and reuses the
+index. A snapshot probes at most the three deepest prefix depths, and only
+for paths of at least 16 bytes. `router.compile(jump: false)` turns the
+table off.
+
+Method names are also compared inline rather than with `String#==`, which
+calls libc whenever the request's method is not the same object as the
+registered one.
+
+Apple M4 Pro, macOS, Crystal 1.22.1, medians of nine alternating runs. "NEON"
+is the kernel alone, as in the table above.
+
+| Compiled lookup | NEON | Inline methods | With jumps |
+|---|---:|---:|---:|
+| REST route, UUID id, `match_payload` | 41.9 | 36.0 | 29.4 |
+| REST route, UUID id, captures | 72.5 | 71.9 | 61.3 |
+| REST route, short id, `match_payload` | 42.8 | 37.7 | 31.1 |
+| REST route, short id, captures | 67.0 | 61.0 | 48.9 |
+| REST miss after the resource | 21.6 | 19.6 | 21.4 |
+| REST exact static hit | 9.1 | 8.0 | 7.9 |
+| Two captures | 45.3 | 47.3 | 41.3 |
+| Glob | 33.7 | 34.2 | 28.4 |
+| Late miss | 25.0 | 25.1 | 20.5 |
+| Early miss | 11.2 | 11.2 | 13.7 |
+| Mixed traffic | 59.7 | 60.8 | 59.0 |
+
+An early miss pays for an index and a probe that find nothing, about 2.5 ns.
+The jump has only been measured with the NEON kernel.
+
 Alternatives measured and not kept:
 
 - Indexing every path before the walk. It was faster still on dynamic routes,
@@ -124,6 +165,15 @@ Alternatives measured and not kept:
   integer compares. Both were slower on exact static hits of varying length.
 - An eight-byte SWAR index for targets without a kernel. It was slower than
   the scalar walk.
+- Laying the trie out in arrays: node, edge and payload records in
+  contiguous runs, methods resolved once to a bit, segments compared as
+  eight-byte integers and collision-free probe tables. On its own it was no
+  faster than the node objects (37.5 against 36.0 ns on the UUID route), and
+  jumps into it were no faster than jumps into the node objects.
+- A `next_slash` that joins two index words without a branch. No change.
+- Resolving the request's method once to the snapshot's own String object so
+  that nodes compare pointers. Dynamic routes gained, but every lookup paid
+  for the resolution, and exact static hits lost 0.5 to 1.7 ns.
 
 ## Implemented changes
 
