@@ -2,10 +2,9 @@
 #
 # A kernel indexes a request path in one pass: bit `n` of the index is set
 # when byte `n` is a slash, and the scan reports whether the path contains an
-# escape. The compiled walk then finds each segment boundary with a shift and
-# a bit count rather than a byte loop whose exit the CPU has to predict.
-# Paths with an escape, and paths too long for the index, take the scalar
-# walk, which owns decoding and malformed-escape segmentation.
+# escape. With every segment boundary known up front, a compiled snapshot
+# matches a path against whole routes at once rather than one trie level at a
+# time: see `ShapeIndex`.
 #
 # The kernels are inline assembly because Crystal has no vector types. The
 # assembler accepts AVX instructions in any function, so a kernel must only be
@@ -25,10 +24,10 @@ module LuckyRouter::SIMD
 
   alias Index = StaticArray(UInt64, 4)
 
-  # Building the index costs a few vector operations. A lookup only builds
-  # it for a path of at least this many bytes, where a jump over the path's
-  # static prefix and skipping the scalar scanner repay that.
-  MIN_INDEXED = 16
+  # The shortest path a kernel indexes: its final block is the 16 bytes that
+  # end at the path's last byte, and for a path this long that load starts no
+  # earlier than the String's 12-byte header.
+  MIN_INDEXED = 4
 
   SLASHES  = 0x2f2f2f2f_u32
   PERCENTS = 0x25252525_u32
@@ -71,27 +70,13 @@ module LuckyRouter::SIMD
     {% end %}
   end
 
-  # The offset of the first slash at or after `offset`, or the path's size.
-  # The sentinel bit at the path's size ends the search, so `offset` must not
-  # exceed it.
-  @[AlwaysInline]
-  def self.next_slash(slashes : UInt64*, offset : Int32) : Int32
-    word = offset.unsafe_shr(6)
-    bits = slashes[word].unsafe_shr(offset & 63)
-    while bits == 0
-      word &+= 1
-      bits = slashes[word]
-      offset = word.unsafe_shl(6)
-    end
-    offset &+ bits.trailing_zeros_count
-  end
-
   abstract struct Kernel
     abstract def tier : Tier
 
-    # Fills `slashes` and returns true when the compiled walk can use it.
-    # Returns false, leaving `slashes` unspecified, for a path that needs the
-    # scalar walk.
+    # Fills `slashes` and returns true for a path with no escape. For a path
+    # with one it still fills `slashes`, and returns false. A path shorter
+    # than `MIN_INDEXED` or longer than `MAX_PATH` is not indexed: the kernel
+    # returns false and leaves `slashes` unspecified.
     abstract def index(path : String, slashes : UInt64*) : Bool
   end
 
@@ -343,17 +328,22 @@ module LuckyRouter::SIMD
     # earlier block agree. A path shorter than one 16-byte block stays scalar;
     # the compiled walk does not index such a path anyway.
     struct NEON < Kernel
-      MIN_PATH = 16
-
       def tier : Tier
         Tier::NEON
       end
 
       def index(path : String, slashes : UInt64*) : Bool
         size = path.bytesize
-        return false if size > MAX_PATH || size < MIN_PATH
+        return false if size > MAX_PATH || size < MIN_INDEXED
         bytes = path.to_unsafe
         sentinel = 1_u64.unsafe_shl(size & 63)
+        if size < 16
+          # The block's first bytes belong to the String header. Each byte
+          # has one bit in the slash mask and four in the percent mask.
+          slash, percent = SIMD.masks16(bytes + size - 16)
+          slashes[0] = slash.unsafe_shr(16 &- size) | sentinel
+          return percent.unsafe_shr((16 &- size).unsafe_shl(2)) == 0
+        end
         if size < 32
           low, percent_low = SIMD.masks16(bytes)
           high, percent_high = SIMD.masks16(bytes + size - 16)

@@ -1,5 +1,22 @@
 require "./spec_helper"
 
+# Every kind of snapshot must agree with the live router on the payload, the
+# captures and their order.
+private def expect_live_matches(router, paths)
+  snapshots = {router.compile, router.compile(static_index: false), router.compile(simd: :scalar)}
+  paths.each do |path|
+    {"get", "post", "head"}.each do |method|
+      live = router.match(method, path)
+      snapshots.each do |snapshot|
+        snapshot.match_payload(method, path).should eq(live.try(&.payload)), "#{method} #{path}"
+        found = snapshot.match(method, path)
+        found.try(&.payload).should eq(live.try(&.payload)), "#{method} #{path}"
+        found.try(&.params.to_a).should eq(live.try(&.params.to_a)), "#{method} #{path}"
+      end
+    end
+  end
+end
+
 describe "allocation-conscious matching" do
   it "preserves branch insertion priority across different capture names" do
     router = LuckyRouter::Matcher(Symbol).new
@@ -88,23 +105,21 @@ describe "allocation-conscious matching" do
             slashes = uninitialized LuckyRouter::SIMD::Index
             unless kernel.index(path, slashes.to_unsafe)
               # Only the scalar tier and out-of-range sizes may decline.
-              shortest = tier.neon? ? 16 : (tier.avx512? ? 0 : 4)
+              shortest = tier.avx512? ? 0 : 4
               (tier.scalar? || size > LuckyRouter::SIMD::MAX_PATH || size < shortest).should be_true
               next
             end
             expected = (0...size).select { |index| path.to_unsafe[index] === '/' } << size
-            found = [] of Int32
-            offset = 0
-            while offset <= size
-              offset = LuckyRouter::SIMD.next_slash(slashes.to_unsafe, offset)
-              found << offset
-              offset += 1
-            end
+            found = (0..size).select { |index| slashes[index >> 6].bit(index & 63) == 1 }
             found.should eq(expected)
 
             next if size.zero?
             escaped = path.sub(random.rand(size), '%')
             kernel.index(escaped, slashes.to_unsafe).should be_false
+            # An escaped path's slashes are still indexed.
+            next if tier.scalar? || size > LuckyRouter::SIMD::MAX_PATH || size < LuckyRouter::SIMD::MIN_INDEXED
+            expected = (0...size).select { |index| escaped.to_unsafe[index] === '/' } << size
+            (0..size).select { |index| slashes[index >> 6].bit(index & 63) == 1 }.should eq(expected)
           end
         end
       end
@@ -167,37 +182,129 @@ describe "allocation-conscious matching" do
     end
   end
 
-  it "jumps over a static prefix only where the walk from the root would match" do
+  it "matches whole routes by shape exactly where the walk would" do
     router = LuckyRouter::Matcher(Symbol).new
     router.add("get", "/api/v2/users/:id", :user)
     router.add("get", "/api/v2/users/:id/details", :details)
-    # Reached only by backing out of the static prefix above.
+    router.add("post", "/api/v2/users/:id/details", :update)
+    router.add("get", "/api/v2/users/new", :new)
+    # Reached only by backing out of the static segments above.
     router.add("get", "/api/:version/users/:id/archive", :archive)
-    # A prefix that ends with an empty segment.
+    # A route that ends with an empty segment.
     router.add("get", "/files/directory-tree/", :tree)
     router.add("get", "/files/directory-tree//:name", :empty)
-    {router.compile, router.compile(static_index: false), router.compile(simd: :scalar)}.each do |compiled|
-      {
-        "/api/v2/users/0123456789abcdef",
-        "/api/v2/users/0123456789abcdef/details",
-        "/api/v2/users/0123456789abcdef/archive",
-        "/api/v2/users/0123456789abcdef/missing",
-        "/api/v2/users/",
-        "/api/v2/accounts/0123456789abcdef",
-        "/files/directory-tree//readme",
-        "/files/directory-tree/",
-        "/files/directory-tree//",
-      }.each do |path|
-        live = router.match("get", path)
-        compiled.match_payload("get", path).should eq(live.try(&.payload)), path
-        found = compiled.match("get", path)
-        found.try(&.payload).should eq(live.try(&.payload)), path
-        found.try(&.params.to_h).should eq(live.try(&.params)), path
-        compiled.match_payload("post", path).should be_nil
-      end
-      compiled.match!("get", "/api/v2/users/0123456789abcdef/archive").params["version"].should eq("v2")
-      compiled.match_payload("get", "/files/directory-tree/").should eq(:tree)
+    router.add("get", "/files/*:rest", :files)
+    expect_live_matches(router, {
+      "/api/v2/users/0123456789abcdef",
+      "/api/v2/users/0123456789abcdef/",
+      "/api/v2/users/0123456789abcdef/details",
+      "/api/v2/users/0123456789abcdef/archive",
+      "/api/v2/users/0123456789abcdef/missing",
+      "/api/v2/users/",
+      "/api/v2/users/new",
+      "/api/v2/users//",
+      "/api/v2/accounts/0123456789abcdef",
+      "api/v2/users/1",
+      "/files/directory-tree//readme",
+      "/files/directory-tree/",
+      "/files/directory-tree//",
+      "/files/a/b/",
+      "/files//",
+      "/files/",
+      "/files",
+    })
+    compiled = router.compile
+    compiled.match!("get", "/api/v2/users/0123456789abcdef/archive").params["version"].should eq("v2")
+    compiled.match_payload("get", "/files/directory-tree/").should eq(:tree)
+  end
+
+  it "keeps the priority of sibling captures whose routes differ in shape" do
+    {true, false}.each do |reversed|
+      router = LuckyRouter::Matcher(Symbol).new
+      routes = [{"/:b/:z/w", :static_last}, {"/:a/x/:y", :static_middle}, {"/:a/:y/:z", :dynamic}]
+      routes.reverse! if reversed
+      routes.each { |route, payload| router.add("get", route, payload) }
+      router.add("post", "/:c/x/w", :post)
+      expect_live_matches(router, {"/1/x/w", "/1/x/2", "/1/2/w", "/1/2/3", "/1/x/w/", "/1/x"})
     end
+
+    # The first and last routes have one shape, but a path both the second
+    # and the last match belongs to the second.
+    router = LuckyRouter::Matcher(Symbol).new
+    router.add("get", "/:a/k/:y", :first)
+    router.add("get", "/:b/:z/w", :second)
+    router.add("get", "/:c/x/:y", :last)
+    expect_live_matches(router, {"/1/x/w", "/1/k/w", "/1/x/2", "/1/2/w", "/1/k/2"})
+    router.compile.match_payload("get", "/1/x/w").should eq(:second)
+  end
+
+  it "segments and decodes escaped paths as the walk does" do
+    router = LuckyRouter::Matcher(Symbol).new
+    router.add("get", "/users/:id", :user)
+    router.add("get", "/users/new", :new)
+    router.add("get", "/users/:id/posts/:post", :post)
+    router.add("get", "/teams/:team/users/list", :list)
+    router.add("get", "/files/*:rest", :files)
+    expect_live_matches(router, {
+      # Escapes in captures, including ones the scanner treats as malformed.
+      "/users/a%2Fb", "/users/a%20b/posts/c%2Fd", "/users/%", "/users/a%", "/users/a%2", "/users/%%41", "/users/a%/posts/b",
+      # A slash the scanner skips after a percent sign.
+      "/users/a%/b", "/users/a%2/posts/b", "/users/%/1/posts/2", "/users/1/posts%/2",
+      # Escapes that decode to a literal, in a group and in the static index.
+      "/us%65rs/1", "/users/n%65w", "/users/%6eew", "/users/1/p%6fsts/2", "/teams/a%20b/users/l%69st", "/teams/a/us%65rs/list",
+      # Escapes whose decoded length matches a literal without being one.
+      "/users/a%20b", "/users/1/po%20s/2", "/teams/1/users/l%20st",
+      "/files/a%2Fb/c%20d/e/", "/files/%", "/fil%65s/a", "/files/a%/",
+    })
+  end
+
+  it "matches an escaped path under a glob without reading past the glob, unless another route could match" do
+    router = LuckyRouter::Matcher(Symbol).new
+    router.add("get", "/assets/*:file", :assets)
+    router.add("post", "/assets/*:file", :upload)
+    router.add("get", "/files/*:rest", :files)
+    router.add("get", "/files/:owner/shared", :shared)
+    router.add("get", "/:tenant/docs/*:rest", :docs)
+    router.add("get", "/media/:kind/*:rest", :media)
+    router.add("get", "/media/:kind/large/original", :original)
+    router.add("get", "/:tenant/pages/*:rest", :pages)
+    router.add("get", "/public/*:rest", :public)
+    expect_live_matches(router, {
+      "/assets/My%20Report.pdf", "/assets/a/b%2Fc/", "/assets/%", "/assets%2F/a", "/ass%65ts/a%20b", "/assets/", "/assets/a%",
+      # Another route overlaps these globs.
+      "/files/a%20b", "/files/a%20b/shared", "/files/docs/a%20b", "/media/image/a%20b", "/media/a%20b", "/media/a%20b/c", "/media/image/large/origin%61l", "/media/image/large/a%20b",
+      "/public/docs/a%20b", "/public/pages/a%20b", "/acme/pages/a%20b", "/acme/docs/a%20b/",
+    })
+    router.compile.match!("get", "/assets/My%20Report.pdf").params["file"].should eq("My Report.pdf")
+
+    # A shallower glob wins where its static segment matches, and a capture
+    # before a glob may hold the first escape.
+    router = LuckyRouter::Matcher(Symbol).new
+    router.add("get", "/public/*:rest", :public)
+    router.add("get", "/:tenant/docs/*:rest", :docs)
+    expect_live_matches(router, {"/public/docs/a%20b", "/acme/docs/a%20b", "/public/a%20b"})
+
+    router = LuckyRouter::Matcher(Symbol).new
+    router.add("get", "/x/:id/*:rest", :files)
+    expect_live_matches(router, {"/x/a%20b/c", "/x/a%20b/c%20d", "/x/1/c%20d", "/%78/1/c", "/x/a%2Fb/c/d"})
+    router.compile.match!("get", "/x/a%20b/c%20d").params.to_h.should eq({"id" => "a b", "rest" => "c d"})
+  end
+
+  it "leaves segment counts with too many shapes, and very deep paths, to the walk" do
+    router = LuckyRouter::Matcher(Int32).new
+    # Every mix of static and dynamic segments, four deep: sixteen shapes.
+    16.times do |mask|
+      parts = Array.new(4) { |index| mask.bit(index) == 1 ? ":p#{index}" : "s#{index}" }
+      router.add("get", "/" + parts.join('/'), mask)
+    end
+    deep = Array.new(70) { |index| index % 7 == 3 ? ":d#{index}" : "d" }
+    router.add("get", "/" + deep.join('/'), 16)
+    router.add("get", "/d/d/*:rest", 17)
+    paths = Array.new(16) { |mask| "/" + Array.new(4) { |index| mask.bit(index) == 1 ? "x" : "s#{index}" }.join('/') }
+    paths << "/" + Array.new(70) { "d" }.join('/')
+    paths << "/" + Array.new(69) { "d" }.join('/')
+    paths << "/d/d/" + Array.new(80) { "e" }.join('/')
+    expect_live_matches(router, paths)
   end
 
   it "copies glob suffixes with exactly the reader's trailing slash semantics" do

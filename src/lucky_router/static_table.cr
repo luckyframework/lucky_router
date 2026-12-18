@@ -159,6 +159,10 @@ struct LuckyRouter::MethodMap(V)
     name.same?(method) || (name.bytesize == method.bytesize && PathSegment.same_bytes?(name.to_unsafe, method.to_unsafe, name.bytesize))
   end
 
+  def each(& : String, V ->) : Nil
+    @entries.each { |name, value| yield name, value }
+  end
+
   def keys : Array(String)
     @entries.map(&.[0])
   end

@@ -29,20 +29,20 @@ or benchmark cases differ. Timings from shared CI runners are review signals.
 On x86-64 a compiled snapshot selects a kernel when it is built, from CPUID
 and the register state the OS saves: SSE2, AVX2, or AVX-512BW/VL in its
 256-bit form. On ARM64 it uses NEON, which every such CPU has. The kernel
-scans a whole path once and writes one bit per slash into a 256-bit index, so
-the walk finds each segment boundary with a shift and a bit count.
+scans a whole path once, writes one bit per slash into a 256-bit index and
+reports whether the path has a percent sign.
 
-A lookup builds the index for a path of at least 16 bytes, after the exact
+A lookup builds the index for a path of 4 to 255 bytes, after the exact
 static index has missed, and only in a snapshot that has a dynamic segment or
-a glob. Exact static hits and short paths therefore do the same work as
-before. A path with a percent sign, or one longer than 255 bytes, takes the
-scalar walk, as do other architectures.
+a glob. Exact static hits therefore do the same work as before. Shorter and
+longer paths take the scalar walk, as do other architectures.
 
 NEON has no instruction that packs a comparison into one bit per byte, so its
 kernel keeps one distinct bit of each matching byte and folds neighbouring
 bytes together with pairwise adds. It scans in 16, 32 or 64-byte blocks
 chosen by the path's length, and the last block overlaps the one before it
-instead of reading past the path.
+instead of reading past the path. A path under 16 bytes is read as the 16
+bytes that end where it ends, which starts inside the String's own header.
 
 Compiled walks hand literal comparisons of 64 bytes or more to libc, which
 selects a vectorized implementation for the CPU. Shorter literals keep the
@@ -57,9 +57,9 @@ LUCKY_ROUTER_SIMD=scalar /tmp/router-performance > /tmp/router-scalar.jsonl
 python3 benchmarks/compare.py /tmp/router-scalar.jsonl /tmp/router-simd.jsonl
 ```
 
-The x86-64 results below were measured before prefix jumps existed, when the
-root level was scanned without the index and the index was built on the first
-descent. They have not been repeated since.
+The x86-64 results below are for the first design, in which the index only
+replaced the byte loop that finds the next slash during the trie walk. Shape
+tables have not been timed on x86-64 outside the CI benchmark job.
 
 Local results in ns/op on a Ryzen AI 9 HX 375 running Linux with Crystal
 1.22.0. "Before" is the previous release. Each figure is the median of six
@@ -89,93 +89,111 @@ scalar scanner's loop exits are hard to predict when segment lengths vary.
 The prefix cases disable the static index to isolate the trie. The wider
 tiers add little over SSE2 because most paths fit in a few 16-byte blocks.
 
-The same cases on an Apple M4 Pro running macOS with Crystal 1.22.1. "Scalar"
-is the scalar walk of this change, which was all ARM64 had before the NEON
-kernel. Each figure is the median of twelve runs in
-alternating order (six for "Before"), with five samples of 100,000 requests
-per run. Differences under about 0.5 ns are within the noise between runs.
+### Shape tables
 
-| Compiled lookup | Before | Scalar | NEON |
-|---|---:|---:|---:|
-| REST route, UUID id, `match_payload` | 55.7 | 56.3 | 40.6 |
-| REST route, UUID id, captures | 86.2 | 87.2 | 72.2 |
-| REST route, short id, `match_payload` | 51.7 | 53.1 | 41.9 |
-| REST route, short id, captures | 72.5 | 75.4 | 65.4 |
-| REST miss after the resource | 23.1 | 23.5 | 21.6 |
-| REST exact static hit | 9.0 | 9.0 | 9.0 |
-| One capture | 28.9 | 31.0 | 28.9 |
-| Two captures | 44.0 | 45.9 | 45.0 |
-| Encoded capture | 36.6 | 38.8 | 36.5 |
-| Encoded glob | 47.9 | 50.0 | 48.7 |
-| Early miss | 10.8 | 11.5 | 11.2 |
-| 24-byte compressed prefix | 7.0 | 7.6 | 7.3 |
-| 256-byte compressed prefix | 14.9 | 12.4 | 12.2 |
-| 256-byte indexed path | 34.0 | 30.0 | 29.8 |
-| Mixed traffic | 61.1 | 59.9 | 58.8 |
+The first design gained little on ARM64 (one capture: 28.9 ns on both sides)
+because finding slashes was not what a lookup waits for. A walk from the root
+visits one node per segment, and each visit waits on the loads of the one
+before: routing the 9-byte `/users/42` took about 17 ns. With every boundary
+known before matching starts, a route no longer has to be found one level at
+a time.
 
-The gain is again on routes with dynamic segments below the root. The long
-literal cases gain from the libc comparison on both tiers, not from NEON.
-Architectures without a kernel use the scalar tier.
+A snapshot lists its routes in the order the walk would try them: a node's
+own payload, its static children, its dynamic children in insertion order,
+then its glob. It groups them by shape, which is whether the route ends in a
+glob, how many segments it has and which of those are dynamic. Within a
+group a route is identified by its static segments and its method, so each
+group is one open-addressed table keyed by those bytes. A lookup counts the
+path's segments, takes the groups for that count, and for each hashes the
+path's bytes at the group's static positions and probes once. The code is in
+`src/lucky_router/shape_index.cr`.
 
-### Prefix jumps
-
-A walk from the root visits one node per segment, and each visit waits on the
-loads of the one before. With the slashes indexed, the end of a path's first
-few segments is known without scanning, so a snapshot also keeps a table of
-the static prefixes that end where a node has a dynamic child or a glob,
-`/api/engine/v2/users` for example. One probe of that table replaces the
-walk from the root down to that node.
-
-The walk from the root follows static children first, so it would reach the
-same node first; a match below it is the walk's match. When no node on the
-way has a dynamic child or a glob, nothing else can match and a miss below
-the node is final. Otherwise the indexed walk runs from the root. A snapshot
-probes at most the three deepest prefix depths.
+- **Priority.** Groups are probed in order and the first hit wins. A route
+  joins an earlier group of its shape only when no route in a later group
+  could match the same path, so the answer is the walk's.
+- **Misses.** A path that matches no group matches no route, so a miss is
+  final without a walk.
+- **Limits.** A segment count with more than 8 groups, a path with more than
+  64 segments, and a snapshot whose routes are all static are left to the
+  walk. Static routes stay in the exact static index and are not duplicated.
+- **Escapes.** A path with a percent sign is segmented by a scalar pass that
+  skips the two bytes after each one, as the walk's scanner does. An escaped
+  segment at a static position is compared decoded against the snapshot's
+  literals, and only a possible match falls back to the walk. Up to 16
+  percent signs are handled this way.
+- **Globs.** When the segments before a path's first escape already identify
+  a glob that no other route overlaps, the rest of the path is not segmented.
 
 Method names are also compared inline rather than with `String#==`, which
 calls libc whenever the request's method is not the same object as the
 registered one.
 
-Apple M4 Pro, macOS, Crystal 1.22.1. "NEON" is the kernel alone, as in the
-table above, and both columns are medians of alternating runs, 27 and nine.
+Apple M4 Pro, macOS, Crystal 1.22.1, ns/op. "Before" is the previous release
+and "Prefix jumps" is an earlier design of this change, described with the
+other alternatives below. Each figure
+is the median of nine runs in alternating order, with five samples of
+100,000 requests per run. Differences under about 1 ns are within the noise
+between runs.
 
-| Compiled lookup | NEON | With jumps |
-|---|---:|---:|
-| REST route, UUID id, `match_payload` | 41.5 | 31.1 |
-| REST route, UUID id, captures | 73.1 | 63.0 |
-| REST route, short id, `match_payload` | 42.9 | 32.0 |
-| REST route, short id, captures | 66.9 | 51.5 |
-| REST miss after the resource | 21.1 | 21.3 |
-| REST exact static hit | 9.2 | 8.3 |
-| One capture | 29.7 | 32.4 |
-| Two captures | 45.6 | 43.9 |
-| Glob | 33.9 | 31.1 |
-| Encoded capture | 37.7 | 39.0 |
-| Encoded glob | 49.4 | 53.5 |
-| Late miss | 24.0 | 22.1 |
-| Early miss | 11.2 | 12.3 |
-| 24-byte compressed prefix | 7.3 | 6.6 |
-| 256-byte compressed prefix | 12.6 | 11.3 |
-| Mixed traffic | 59.7 | 61.4 |
+| Compiled lookup | Before | Prefix jumps | Shape tables |
+|---|---:|---:|---:|
+| REST route, UUID id, `match_payload` | 58.4 | 30.9 | 21.3 |
+| REST route, UUID id, captures | 91.0 | 63.2 | 54.5 |
+| REST route, short id, `match_payload` | 55.2 | 32.3 | 22.2 |
+| REST route, short id, captures | 77.9 | 51.5 | 48.2 |
+| REST miss after the resource | 25.5 | 21.9 | 16.4 |
+| REST exact static hit | 10.7 | 9.0 | 9.4 |
+| One capture | 31.4 | 32.4 | 25.6 |
+| Two captures | 47.4 | 42.3 | 38.4 |
+| Optional segment | 31.9 | 33.2 | 25.0 |
+| Glob | 35.3 | 31.0 | 32.7 |
+| Encoded capture | 40.2 | 39.0 | 38.3 |
+| Encoded glob | 52.4 | 54.4 | 52.4 |
+| Early miss | 11.8 | 12.2 | 11.1 |
+| Late miss | 25.0 | 22.1 | 11.6 |
+| 20 captures | 455.3 | 448.8 | 389.0 |
+| Dynamic backtracking | 36.0 | 36.1 | 33.1 |
+| 24-byte compressed prefix | 7.6 | 6.5 | 6.4 |
+| 256-byte compressed prefix | 15.7 | 11.3 | 11.5 |
+| Mixed traffic | 63.6 | 61.7 | 59.0 |
 
-Routes with a static prefix before their first dynamic segment gain the most.
-The inline method comparison accounts for about half of that, and for the
-gain on static hits. An early miss pays about 1 ns for an index that finds
-nothing. Paths under 16 bytes and encoded paths take the scalar walk and are
-1 to 4 ns slower than with the kernel alone, where the root level had its own
-entry point. Jumps have only been measured with the NEON kernel.
+Outside the harness, an escaped id on a five-segment REST route takes 32 ns
+with `match_payload` against 81 before.
 
-The `/healthz` `match_payload` case reads 9.7 ns against 7.2 in the harness
-while its `match` twin improves from 8.0 to 6.5. The same lookup with a fixed
-path string measures 5.5 ns against 7.2, so the harness figure comes from the
+What is left on routes with captures is mostly allocation. `match` copies
+each capture into a new String, which costs about 0.37 ns per byte
+allocated: routing the 20-capture path takes about 27 ns of its 389.
+
+The encoded glob case is level rather than faster. Its route is two segments
+deep, and the walk never reads the escaped tail either.
+
+The `/healthz` `match_payload` case reads 8.8 ns against 7.5 in the harness
+while its `match` twin improves from 7.9 to 7.1. The lookup is an exact
+static hit, which this change does not touch, and with a fixed path string
+it measures 5.5 to 6.9 ns against 7.0 to 7.2. Unrelated code in the same
+binary moves this case by up to 2 ns, so the harness figure comes from the
 loop around the lookup rather than the lookup.
+
+Building a snapshot takes longer, and a large one retains more:
+
+| Routes | Before | Shape tables |
+|---:|---:|---:|
+| 250 | 0.08 ms | 0.43 ms |
+| 2,500 | 0.58 ms | 2.8 ms |
+| 10,000 | 2.65 ms, 7 MB | 11 ms, 14 MB |
 
 Alternatives measured and not kept:
 
-- Building the index only on the first descent below the root, with the root
-  level scanned by the scalar walk. This was the first design. It spared an
-  early miss the index, but a jump needs the index before the root is read,
-  and the jump is worth more.
+- Using the index only to find the next slash during the walk. This was the
+  first design, and is what the x86-64 table above measures.
+- Prefix jumps: a table of the static prefixes that end where a node has a
+  dynamic child or a glob, so that one probe replaces the walk from the root
+  to that node, with the indexed walk below it. The middle column above.
+  Routes that start with a dynamic segment gained nothing, short and encoded
+  paths took the scalar walk through one more branch, and mixed traffic was
+  level.
+- Sending every path with a percent sign to the walk. Encoded captures and
+  globs were then 1 to 4 ns slower than before.
 - Recording escapes in the index so encoded paths could use it. The larger
   index slowed every indexed lookup.
 - Comparing literals of 16 to 63 bytes with SSE2 inline assembly or 128-bit
@@ -185,9 +203,7 @@ Alternatives measured and not kept:
 - Laying the trie out in arrays: node, edge and payload records in
   contiguous runs, methods resolved once to a bit, segments compared as
   eight-byte integers and collision-free probe tables. On its own it was no
-  faster than the node objects (37.5 against 36.0 ns on the UUID route), and
-  jumps into it were no faster than jumps into the node objects.
-- A `next_slash` that joins two index words without a branch. No change.
+  faster than the node objects (37.5 against 36.0 ns on the UUID route).
 - Resolving the request's method once to the snapshot's own String object so
   that nodes compare pointers. Dynamic routes gained, but every lookup paid
   for the resolution, and exact static hits lost 0.5 to 1.7 ns.
