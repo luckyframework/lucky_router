@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         crystal_version: [latest]
         include:
           - os: ubuntu-latest
@@ -47,3 +47,7 @@ jobs:
         run: shards install --skip-postinstall --skip-executables
       - name: Run tests
         run: crystal spec
+      - name: Run tests without SIMD path indexing
+        run: crystal spec
+        env:
+          LUCKY_ROUTER_SIMD: scalar

@@ -6,9 +6,27 @@ class LuckyRouter::CompiledMatcher(T)
   # One exact-path table per method: choosing the method first lets each probe
   # hash only the path, with no tuple key or seeded hasher.
   @static_routes : MethodMap(StaticTable(T))?
+  # Every route with a dynamic segment or a glob, grouped by shape, for paths
+  # a SIMD kernel can index. Absent for the scalar tier and for a snapshot
+  # with only static routes, whose literals compare without segment
+  # boundaries.
+  @shapes : ShapeIndex(T)?
+  @kernel : SIMD::Kernel
 
-  def initialize(root : Fragment(T), *, static_index : Bool = true)
+  # The vector tier this snapshot indexes request paths with.
+  def simd : SIMD::Tier
+    @kernel.tier
+  end
+
+  def initialize(root : Fragment(T), *, static_index : Bool = true, simd : SIMD::Tier = SIMD.tier)
+    @kernel = SIMD.kernel(simd)
     @root = Node(T).new(root)
+    if !@kernel.tier.scalar? && @root.branches?
+      routes = [] of ShapeIndex::Route(T)
+      literals = Set(String).new
+      @root.collect_routes([] of String?, [] of Node::Slot, routes, literals)
+      @shapes = ShapeIndex(T).new(routes, literals, skip_static: static_index)
+    end
     if static_index
       routes = Hash(String, Hash(String, T)).new
       index_static(root, routes)
@@ -48,12 +66,7 @@ class LuckyRouter::CompiledMatcher(T)
     if payload = static_payload(method, path)
       return CompiledMatch(T).new(payload)
     end
-    # A successful terminal initializes the buffer before captures are
-    # recorded while unwinding. A miss never needs to initialize it.
-    captures = uninitialized CompiledParams
-    if payload = @root.find_path_match(path, 0, method, pointerof(captures))
-      CompiledMatch(T).new(payload, captures)
-    end
+    walk_match(method, path)
   end
 
   def match!(method : String, path : String) : CompiledMatch(T)
@@ -64,7 +77,53 @@ class LuckyRouter::CompiledMatcher(T)
     if payload = static_payload(method, path)
       return payload
     end
+    walk_payload(method, path)
+  end
+
+  private def walk_match(method : String, path : String) : CompiledMatch(T)?
+    if (shapes = @shapes) && path.bytesize >= SIMD::MIN_INDEXED
+      return shape_match(shapes, method, path)
+    end
+    trie_match(method, path)
+  end
+
+  private def walk_payload(method : String, path : String) : T?
+    if (shapes = @shapes) && path.bytesize >= SIMD::MIN_INDEXED
+      return shape_payload(shapes, method, path)
+    end
     @root.find_path_payload(path, 0, method)
+  end
+
+  private def trie_match(method : String, path : String) : CompiledMatch(T)?
+    # A successful terminal initializes the buffer before captures are
+    # recorded while unwinding. A miss never needs to initialize it.
+    captures = uninitialized CompiledParams
+    payload = @root.find_path_match(path, 0, method, pointerof(captures))
+    CompiledMatch(T).new(payload, captures) if payload
+  end
+
+  # Out of line: inlined into `match`, their frames would be set up before
+  # the static index probe and slow exact static hits.
+  @[NoInline]
+  private def shape_match(shapes : ShapeIndex(T), method : String, path : String) : CompiledMatch(T)?
+    bounds = uninitialized ShapeIndex::Bounds
+    escaped = 0_u64
+    entry = shapes.find(@kernel, path, method, bounds.to_unsafe, pointerof(escaped))
+    return trie_match(method, path) if entry.address == ShapeIndex::UNDECIDED
+    return if entry.null?
+    captures = uninitialized CompiledParams
+    shapes.capture(pointerof(captures), entry.value.route, path, bounds.to_unsafe, escaped)
+    CompiledMatch(T).new(entry.value.payload, captures)
+  end
+
+  @[NoInline]
+  private def shape_payload(shapes : ShapeIndex(T), method : String, path : String) : T?
+    bounds = uninitialized ShapeIndex::Bounds
+    escaped = 0_u64
+    entry = shapes.find(@kernel, path, method, bounds.to_unsafe, pointerof(escaped))
+    return @root.find_path_payload(path, 0, method) if entry.address == ShapeIndex::UNDECIDED
+    return if entry.null?
+    entry.value.payload
   end
 
   @[AlwaysInline]
@@ -93,6 +152,8 @@ class LuckyRouter::CompiledMatcher(T)
     @capture_layout : Layout?
     @has_children : Bool
     getter methods : Array(String)
+    @static_children = [] of Tuple(String, Node(T))
+    @dynamic_children = [] of Tuple(Slot, Node(T))
 
     def initialize(fragment : Fragment(T), capture_slots = [] of Slot)
       # Collapse runs with no terminal, dynamic sibling, or glob. Such nodes
@@ -128,6 +189,7 @@ class LuckyRouter::CompiledMatcher(T)
       end
       return false if statics.empty?
 
+      @static_children = statics
       if statics.size <= STATIC_SCAN_LIMIT
         @static_list = statics
       else
@@ -143,6 +205,7 @@ class LuckyRouter::CompiledMatcher(T)
       fragment.dynamic_parts.each do |child|
         slots, slot = add_capture(capture_slots, child.path_part.name)
         node = Node(T).new(child, slots)
+        @dynamic_children << {slot, node}
         node.methods.each do |method|
           (dynamics[method] ||= [] of Tuple(Slot, Node(T))) << {slot, node}
         end
@@ -169,11 +232,47 @@ class LuckyRouter::CompiledMatcher(T)
       !prefix.last.empty? && prefix.none? { |literal| literal.includes?('/') || literal.includes?('%') }
     end
 
+    # Whether this subtree has a dynamic child or a glob.
+    def branches? : Bool
+      !@dynamics.nil? || !@glob.nil? || @static_children.any? { |_, node| node.branches? }
+    end
+
+    # Lists every route below this node in the order the walk prefers them:
+    # static children, then dynamic children as inserted, then the glob.
+    # A falsey payload is no match to the walk, so it is no route here.
+    def collect_routes(parts : Array(String?), slots : Array(Slot), routes : Array(ShapeIndex::Route(T)), literals : Set(String)) : Nil
+      depth = parts.size
+      @prefix.try &.each { |literal| parts << literal }
+      @prefix.try &.each { |literal| literals << literal }
+      @payloads.each do |method, payload|
+        routes << ShapeIndex::Route(T).new(parts.dup, slots.dup, nil, method, payload, @capture_layout) if payload
+      end
+      @static_children.each do |literal, node|
+        parts << literal
+        literals << literal
+        node.collect_routes(parts, slots, routes, literals)
+        parts.pop
+      end
+      @dynamic_children.each do |slot, node|
+        parts << nil
+        slots << slot
+        node.collect_routes(parts, slots, routes, literals)
+        slots.pop
+        parts.pop
+      end
+      if glob = @glob
+        glob[1].each do |method, payload|
+          routes << ShapeIndex::Route(T).new(parts.dup, slots.dup, glob[0], method, payload, glob[2]) if payload
+        end
+      end
+      parts.truncate(0, depth)
+    end
+
     @[AlwaysInline]
     private def static_child(pointer : UInt8*, length : Int32) : Node(T)?
       if list = @static_list
         list.each do |literal, node|
-          return node if literal.bytesize == length && PathSegment.same_bytes?(literal.to_unsafe, pointer, length)
+          return node if literal.bytesize == length && PathSegment.same_literal?(literal.to_unsafe, pointer, length)
         end
         nil
       elsif table = @static_table
@@ -224,7 +323,7 @@ class LuckyRouter::CompiledMatcher(T)
           length = joined.bytesize
           stop = offset &+ length
           size = path.bytesize
-          if stop <= size && PathSegment.same_bytes?(path.to_unsafe + offset, joined.to_unsafe, length) && (stop == size || path.to_unsafe[stop] == PathSegment::SLASH)
+          if stop <= size && PathSegment.same_literal?(path.to_unsafe + offset, joined.to_unsafe, length) && (stop == size || path.to_unsafe[stop] == PathSegment::SLASH)
             offset = stop &+ 1
             segment_data = nil
             joined_match = true
