@@ -24,6 +24,312 @@ artifact include all timings and allocation counts, flag time regressions above
 15% and allocation increases, and fail comparison when existing result checksums
 or benchmark cases differ. Timings from shared CI runners are review signals.
 
+## SIMD path indexing
+
+On x86-64 a compiled snapshot selects a kernel when it is built, from CPUID
+and the register state the OS saves: SSE2, AVX2, or AVX-512BW/VL in its
+256-bit form. On ARM64 it uses NEON, which every such CPU has. The kernel
+scans a whole path once, writes one bit per slash into a 256-bit index and
+reports whether the path has a percent sign.
+
+A lookup can use the index for paths of 4 to 255 bytes, after the exact static
+index has missed, and only in a snapshot that has a dynamic segment or a glob.
+Exact static hits never reach it. Shorter and longer paths take the scalar
+walk, as do other architectures.
+
+On x86-64 a path up to 16 bytes fits in one SSE2 load. For 17 to 32 bytes, two
+loads cover the path, one at each end. All three tiers use the combined slash
+mask directly for these paths. The same shortcut with NEON was slower than the
+NEON kernel's own short-path case on an Apple M4 Pro (one capture 32.5 ns
+against 26.6), so ARM64 does not use it.
+
+Some lookups can skip segmentation altogether, on x86-64 and ARM64. A 128-slot table
+groups routes by the first two bytes after the leading slash and the first
+byte of the method. An empty slot rules out a match. If a slot identifies a
+single literal prefix followed by a glob or one capture, the matcher checks
+the full prefix and method. A glob can then take the whole suffix. For a
+capture of up to 16 bytes, one SSE2 or NEON load checks for extra segments and
+escapes. Longer captures, ambiguous escapes and collisions use the regular
+shape lookup. The table costs 1 KiB plus entries per eligible snapshot.
+Snapshots with a wildcard in either leading segment skip this table.
+
+NEON has no instruction that packs a comparison into one bit per byte, so its
+kernel keeps one distinct bit of each matching byte and folds neighbouring
+bytes together with pairwise adds. It scans in 16, 32 or 64-byte blocks
+chosen by the path's length, and the last block overlaps the one before it
+instead of reading past the path. A path under 16 bytes is read as the 16
+bytes that end where it ends, which starts inside the String's own header.
+
+Compiled walks hand literal comparisons of 64 bytes or more to libc, which
+selects a vectorized implementation for the CPU. Shorter literals keep the
+inline eight-byte loop.
+
+`LUCKY_ROUTER_SIMD` caps the tier, so one binary can compare them:
+
+```sh
+crystal build benchmarks/performance.cr --release -o /tmp/router-performance
+LUCKY_ROUTER_SIMD=scalar /tmp/router-performance > /tmp/router-scalar.jsonl
+/tmp/router-performance > /tmp/router-simd.jsonl
+python3 benchmarks/compare.py /tmp/router-scalar.jsonl /tmp/router-simd.jsonl
+```
+
+### x86-64 static keys and leading captures
+
+Median ns/op on a Ryzen AI 9 HX 375 running Linux and Crystal 1.22.0. The same
+release harness ran six times per revision on a pinned CPU, rotating the order
+and then reversing it. `main` is `71e6f92`, and this change was measured at
+`fb7fd6e`. Each run used five samples of 50,000 requests per lookup with
+automatic SIMD selection. All 114 result checksums matched. Differences under
+1 ns are small enough to vary by run.
+
+| Compiled lookup | `main` | This change |
+|---|---:|---:|
+| Mixed traffic | 74.7 | 32.7 |
+| Shuffled | 86.5 | 36.6 |
+| Shuffled, read all values | 88.2 | 61.8 |
+| Static, one segment | 5.3 | 5.1 |
+| Static, 16 segments | 11.4 | 6.8 |
+| REST static hit | 8.4 | 7.2 |
+| REST deep static hit | 10.2 | 7.8 |
+| REST miss | 22.4 | 19.6 |
+| Two captures | 54.0 | 42.9 |
+| Dynamic backtracking | 39.6 | 19.9 |
+| Leading capture, 20-byte value | 49.4 | 27.0 |
+| Leading capture, escaped value | 46.9 | 26.2 |
+| Leading capture with a glob sibling | 41.2 | 20.2 |
+| Method siblings with a two-capture route, miss | 11.5 | 5.8 |
+| `/:locale/about` | 29.0 | 12.4 |
+| `/:locale/users/:id` | 48.8 | 38.6 |
+| `/:locale/files/*:rest` | 57.0 | 39.5 |
+
+### Leading captures
+
+For routes such as `/:account/edit` and `/:user/profile`, the method and
+the literal suffix determine both the payload and the capture name.
+After an exact static miss, SSE2 or NEON finds the slash after the
+capture and checks for escapes. The matcher probes the static table implementation
+with a borrowed view of the suffix, including its leading slash. A hit
+copies just the capture for `match` and no strings for `match_payload`.
+
+The table keeps the first route in trie order for each method and suffix.
+When every route left after static indexing starts with a slash and a
+single capture followed by literals, the suffix can contain several
+segments. A final empty literal needs the shape tables because the
+lookup strips a trailing slash.
+
+Routes that require more segments can coexist with this table. For
+example, `/:locale/files/*:rest` cannot match `/en/about`, so a
+single-segment suffix still decides that lookup. Longer suffixes in such
+snapshots use the shape tables. The shortcut covers paths of 4 to 32
+bytes, in one or two 16-byte loads. It can decode escapes confined to the
+capture when no static route could win after decoding and the scanner
+cannot skip the delimiter.
+
+ARM64 uses the same table and rules through NEON loads, with the probe
+kept out of line. Inlined into the lookup that every request shares, as on
+x86-64, it cost exact static hits on an Apple M4 Pro up to 1 ns (a 32-byte
+static path went from 5.0 to 6.0 ns). Out of line, static hits are
+unchanged and the leading-capture cases pay under 1 ns for the call. The
+[ARM64 results](#arm64-results) include these cases.
+
+### Deferred captures and sampled keys
+
+The original `compiled_mixed` case cycles through 14 paths and reads each
+match's payload and parameter count. The 20-capture route alone accounted
+for more than half of that time. Two additional cases shuffle 128 copies of
+the same paths with a fixed seed. `compiled_shuffled` reads the same fields
+as the original. `compiled_shuffled_values` also iterates every parameter
+and includes its value's byte count in the checksum.
+
+For more than two distinct names on an unescaped indexed route without a
+glob, the match now saves two byte offsets per value. It retains the
+immutable request path (at most 255 bytes) and caches strings as they are
+read. Repeated names share a slot, with the outermost capture winning.
+Reading every value still pays for those strings as well as the offsets.
+Two captures with distinct names on an unescaped indexed path
+also share one block of offsets and cached values. This includes a leading
+capture followed by a glob. Reading both values allocates the two strings
+in addition to the block. Copies of one to three bytes use inline stores.
+
+For static keys of 4 to 63 bytes, the snapshot looks for four
+consecutive bytes that distinguish all paths of each length. It starts
+at the end and moves toward the front for routes with a shared suffix.
+Lookup hashes the method, length and selected bytes, with the length kept
+in separate bits from the bytes, and falls back to the full byte hash when
+no such window exists. Both cases compare the entire
+key before returning a hit.
+
+Long static keys (64 bytes and up) can use their length to select a slot
+when the long lengths in the table are distinct modulo 64. Lookup still
+compares the full key. If two lengths share a bit, the table uses the full
+byte hash. Glob capture also skips a second scan unless a percent sign
+within two bytes of the final slash could have hidden that delimiter.
+
+### Shape tables
+
+The first design used the index only to find the next slash during the trie
+walk. It gained little on ARM64 (one capture: 28.9 ns on both sides)
+because finding slashes was not what a lookup waits for. A walk from the root
+visits one node per segment, and each visit waits on the loads of the one
+before: routing the 9-byte `/users/42` took about 17 ns. With every boundary
+known before matching starts, a route no longer has to be found one level at
+a time.
+
+A snapshot lists its routes in the order the walk would try them: a node's
+own payload, its static children, its dynamic children in insertion order,
+then its glob. It groups them by shape, which is whether the route ends in a
+glob, how many segments it has and which of those are dynamic. Within a
+group a route is identified by its static segments and its method, so each
+group is one open-addressed table keyed by those bytes. A lookup counts the
+path's segments, takes the groups for that count, and for each hashes the
+path's bytes at the group's static positions and probes once. The code is in
+`src/lucky_router/shape_index.cr`.
+
+- **Priority.** Groups are probed in order and the first hit wins. A route
+  joins an earlier group of its shape only when no route in a later group
+  could match the same path, so the answer is the walk's.
+- **Misses.** A path that matches no group matches no route, so a miss is
+  final without a walk.
+- **Limits.** A segment count with more than 8 groups, a path with more than
+  64 segments, and a snapshot whose routes are all static are left to the
+  walk. Static routes stay in the exact static index and are not duplicated.
+- **Escapes.** A path with a percent sign is segmented by a scalar pass that
+  skips the two bytes after each one, as the walk's scanner does. An escaped
+  segment at a static position is compared decoded against the snapshot's
+  literals, and only a possible match falls back to the walk. Up to 16
+  percent signs are handled this way.
+- **Globs.** When the segments before a path's first escape already identify
+  a glob that no other route overlaps, the rest of the path is not segmented.
+
+Method names are also compared inline rather than with `String#==`, which
+calls libc whenever the request's method is not the same object as the
+registered one.
+
+### Exact static hits
+
+An exact static hit used to wait on about eight loads, each needing the one
+before: the snapshot, its method map, that map's array and buffer, the
+method's table, its array and buffer, the entry, and the key's bytes. The
+hashing finished well before that chain did.
+
+The static index is now one table for every method, stored in the snapshot
+itself. A slot holds the tag, length, key, method and payload, so a hit
+waits on three loads: the snapshot, the slot and the key's bytes. The
+method changes the key the path is hashed with, which is ready before the
+path's bytes are and so adds nothing to the wait. A hit still compares the
+whole method name and every byte of the path: a method of up to eight bytes
+as one integer, and the path in whole words, the last of which overlaps the
+one before.
+
+Keys in a small table can land next to each other by chance, and a lookup
+that has to step past a neighbour costs 1 to 2 ns more. Requests cannot
+insert, so the table is laid out with up to 16 salts when the snapshot is
+built and keeps the one that leaves the fewest keys away from their first
+slot. Tables of more than 4,096 keys try fewer.
+
+`match` also returns a smaller result. The parameters of a match were 80
+bytes, written on every hit including a static one that has none. Two
+inline names and values, the route's name index and one pointer take 48.
+The values and offsets of a larger match share one allocation instead of
+two.
+
+### ARM64 results
+
+Apple M4 Pro, macOS, Crystal 1.22.1, NEON kernel, ns/op. "Before" is the
+previous release, built with the same harness. Each figure is the median of
+nine runs in alternating order, with five samples of 100,000 requests per
+run. Differences under about 1 ns are within the noise between runs.
+
+| Compiled lookup | Before | This change |
+|---|---:|---:|
+| REST route, UUID id, `match_payload` | 60.0 | 20.4 |
+| REST route, UUID id, captures | 91.9 | 47.8 |
+| REST route, short id, `match_payload` | 55.8 | 19.5 |
+| REST route, short id, captures | 79.7 | 38.0 |
+| REST miss after the resource | 25.7 | 13.4 |
+| REST exact static hit | 10.7 | 6.2 |
+| REST exact static hit, `match_payload` | 9.8 | 5.8 |
+| Static, one segment | 5.1 | 3.6 |
+| Static, five segments | 5.5 | 4.0 |
+| Static, 16 segments | 9.2 | 5.4 |
+| `/healthz` | 8.1 | 4.0 |
+| One capture | 30.5 | 18.4 |
+| Two captures | 46.2 | 27.1 |
+| Optional segment | 31.5 | 19.0 |
+| Glob | 34.4 | 23.8 |
+| Encoded capture | 38.6 | 28.5 |
+| Encoded glob | 50.5 | 33.5 |
+| Early miss | 12.3 | 4.3 |
+| Late miss | 25.6 | 12.0 |
+| Dynamic backtracking | 37.1 | 23.1 |
+| Dynamic miss | 13.0 | 3.9 |
+| Method backtracking | 35.7 | 20.6 |
+| Method miss | 10.4 | 6.3 |
+| Leading capture, 20-byte value | 44.4 | 28.6 |
+| Leading capture, 20-byte value, miss | 16.8 | 4.2 |
+| Leading capture, escaped value | 41.4 | 31.1 |
+| Leading captures with a two-capture sibling | 450.9 | 22.4 |
+| Leading captures with a two-capture sibling, miss | 358.4 | 4.0 |
+| Leading captures with a glob sibling | 35.5 | 23.0 |
+| Leading captures with a glob sibling, miss | 13.1 | 4.0 |
+| Method siblings with a two-capture route | 36.7 | 22.2 |
+| Method siblings with a two-capture route, miss | 10.1 | 6.3 |
+| `/:locale/about` | 26.5 | 12.9 |
+| `/:locale/users/:id` | 45.4 | 29.1 |
+| `/:locale/posts/:id/comments/:comment_id` | 87.8 | 33.2 |
+| `/:locale/files/*:rest` | 47.0 | 31.9 |
+| `/:locale/…` miss | 17.0 | 5.2 |
+| 20 captures, count only | 477.7 | 107.4 |
+| 100 static segments | 67.6 | 11.8 |
+| 24-byte compressed prefix | 7.6 | 7.1 |
+| 256-byte compressed prefix | 16.0 | 11.9 |
+| 256-byte indexed path | 37.0 | 8.4 |
+| Mixed traffic | 64.1 | 25.5 |
+| Shuffled | 70.4 | 29.9 |
+| Shuffled, read all values | 72.8 | 48.8 |
+
+Every compiled case in the harness is faster than before.
+
+The terminal-prefix table accounts for most of the single-capture, glob and
+early miss gains, the suffix table for the cases whose routes start with a
+capture, deferred capture copying for the two-capture and 20-capture cases,
+the length-selected slot for the long static paths, and the single static
+table with sampled keys for the exact static hits.
+
+Building a snapshot takes longer, and a large one retains more:
+
+| Routes | Before | Shape tables |
+|---:|---:|---:|
+| 250 | 0.08 ms | 0.43 ms |
+| 2,500 | 0.58 ms | 2.8 ms |
+| 10,000 | 2.65 ms, 7 MB | 11 ms, 14 MB |
+
+Alternatives measured and not kept:
+
+- Using the index only to find the next slash during the walk. This was the
+  first design. AVX2 and AVX-512 added little over SSE2, because most paths
+  fit in a few 16-byte blocks.
+- Prefix jumps: a table of the static prefixes that end where a node has a
+  dynamic child or a glob, so that one probe replaces the walk from the root
+  to that node, with the indexed walk below it. Routes that start with a dynamic segment gained nothing, short and encoded
+  paths took the scalar walk through one more branch, and mixed traffic was
+  level.
+- Sending every path with a percent sign to the walk. Encoded captures and
+  globs were then 1 to 4 ns slower than before.
+- Recording escapes in the index so encoded paths could use it. The larger
+  index slowed every indexed lookup.
+- Comparing literals of 16 to 63 bytes with SSE2 inline assembly or 128-bit
+  integer compares. Both were slower on exact static hits of varying length.
+- An eight-byte SWAR index for targets without a kernel. It was slower than
+  the scalar walk.
+- Laying the trie out in arrays: node, edge and payload records in
+  contiguous runs, methods resolved once to a bit, segments compared as
+  eight-byte integers and collision-free probe tables. On its own it was no
+  faster than the node objects (37.5 against 36.0 ns on the UUID route).
+- Resolving the request's method once to the snapshot's own String object so
+  that nodes compare pointers. Dynamic routes gained, but every lookup paid
+  for the resolution, and exact static hits lost 0.5 to 1.7 ns.
+
 ## Implemented changes
 
 | Audit candidate | Implementation |
@@ -44,7 +350,7 @@ or benchmark cases differ. Timings from shared CI runners are review signals.
 | Optional-route registration | One ordered scan per variant replaces intermediate index slices and repeated membership tests; routes without optionals have a direct path. |
 | Duplicate-key normalization | Canonical parts stream into one string builder, and methods are lowercased once per registration. |
 | Route enumeration | `Fragment#each_route` reuses one DFS path stack. `collect_routes` copies only emitted paths and `list_routes` formats directly from the stack. |
-| Generic hashing in snapshot lookups | The exact static index is one open-addressed byte table per method instead of a `Hash` keyed by `{method, path}`. Probes hash the borrowed path a word at a time with an unseeded hash, reject unregistered lengths before hashing, and compare 32-bit tags before bytes. Requests cannot insert keys, so probe lengths are fixed when the snapshot is built. |
+| Generic hashing in snapshot lookups | The exact static index is one open-addressed byte table for every method, held inline by the snapshot, instead of a `Hash` keyed by `{method, path}`. Probes hash the borrowed path a word at a time with the method folded into the hash's key, reject unregistered lengths before hashing, and compare 32-bit tags before bytes. Requests cannot insert keys, so probe lengths are fixed when the snapshot is built, and the snapshot keeps the salt that displaces the fewest keys. |
 | Segment-by-segment compressed prefixes | Snapshot prefixes without `/`, `%`, or a final empty literal are joined and matched with one byte comparison and a boundary check. Escaped input that might decode to the literal falls back to segment comparison. |
 | Hash probes at snapshot branch levels | Levels with up to eight static children compare literals in order; wider levels use a byte table. Request methods at terminals, dynamic sibling groups, and globs use a short scan, switching to a `Hash` beyond eight methods. |
 | Hidden benchmark regressions | Per-case timings, misses, deep paths, encoded paths, mixed traffic, registration, enumeration, allocation counts, and result checksums replace the batch-only CI comparison. |
@@ -71,12 +377,12 @@ known. Live matches retain incremental growth because leaves can be shared and
 changed through the public route containers.
 
 Two follow-up candidates were measured and rejected. Keying the snapshot's
-`Hash` static index by path instead of `{method, path}` halves its entries, which
-keeps small route tables under Crystal's 16-entry linear-scan threshold and made
-every probe slower. (The later byte tables are a different structure: a table is
-selected by method and then probed by path, with no linear-scan threshold.) Splitting the snapshot node walk into the live matcher's
-`find_path`/`find_segment` shape was neutral overall, so the snapshot keeps its
-single walk.
+`Hash` static index by path instead of `{method, path}` halves its entries,
+which keeps small route tables under Crystal's 16-entry linear-scan threshold
+and made every probe slower. (The current byte table is a different structure:
+it folds the method into the hash and has no linear-scan threshold.) Splitting
+the snapshot node walk into the live matcher's `find_path`/`find_segment`
+shape was neutral overall, so the snapshot keeps its single walk.
 
 A shared empty hash or lazy `Match#params` would change mutable ownership or the
 aliasing of copied `Match` structs. The existing API retains a fresh hash; callers

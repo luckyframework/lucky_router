@@ -3,19 +3,40 @@
 # Payload objects themselves are retained, rather than deep-copied.
 class LuckyRouter::CompiledMatcher(T)
   @root : Node(T)
-  # One exact-path table per method: choosing the method first lets each probe
-  # hash only the path, with no tuple key or seeded hasher.
-  @static_routes : MethodMap(StaticTable(T))?
+  # Every exact static path of every method. Empty when the index is off.
+  @static = StaticIndex(T).new
+  # Every route with a dynamic segment or a glob, grouped by shape, for paths
+  # a SIMD kernel can index. Absent for the scalar tier and for a snapshot
+  # with only static routes, whose literals compare without segment
+  # boundaries.
+  @shapes : ShapeIndex(T)?
+  @kernel : SIMD::Kernel
 
-  def initialize(root : Fragment(T), *, static_index : Bool = true)
+  {% if (flag?(:x86_64) || flag?(:aarch64)) && !flag?(:interpreted) %}
+    @suffixes : SuffixIndex(T)?
+  {% end %}
+
+  # The vector tier this snapshot indexes request paths with.
+  def simd : SIMD::Tier
+    @kernel.tier
+  end
+
+  def initialize(root : Fragment(T), *, static_index : Bool = true, simd : SIMD::Tier = SIMD.tier)
+    @kernel = SIMD.kernel(simd)
     @root = Node(T).new(root)
+    if !@kernel.tier.scalar? && @root.branches?
+      routes = [] of ShapeIndex::Route(T)
+      literals = Set(String).new
+      @root.collect_routes([] of String?, [] of Node::Slot, routes, literals)
+      {% if (flag?(:x86_64) || flag?(:aarch64)) && !flag?(:interpreted) %}
+        @suffixes = SuffixIndex(T).build(routes, static_index)
+      {% end %}
+      @shapes = ShapeIndex(T).new(routes, literals, skip_static: static_index)
+    end
     if static_index
       routes = Hash(String, Hash(String, T)).new
       index_static(root, routes)
-      return if routes.empty?
-      tables = Hash(String, StaticTable(T)).new
-      routes.each { |method, paths| tables[method] = StaticTable(T).new(paths) }
-      @static_routes = MethodMap(StaticTable(T)).new(tables)
+      @static = StaticIndex(T).new(routes) unless routes.empty?
     end
   end
 
@@ -48,12 +69,7 @@ class LuckyRouter::CompiledMatcher(T)
     if payload = static_payload(method, path)
       return CompiledMatch(T).new(payload)
     end
-    # A successful terminal initializes the buffer before captures are
-    # recorded while unwinding. A miss never needs to initialize it.
-    captures = uninitialized CompiledParams
-    if payload = @root.find_path_match(path, 0, method, pointerof(captures))
-      CompiledMatch(T).new(payload, captures)
-    end
+    walk_match(method, path)
   end
 
   def match!(method : String, path : String) : CompiledMatch(T)
@@ -64,12 +80,196 @@ class LuckyRouter::CompiledMatcher(T)
     if payload = static_payload(method, path)
       return payload
     end
+    walk_payload(method, path)
+  end
+
+  private def walk_match(method : String, path : String) : CompiledMatch(T)?
+    if (shapes = @shapes) && path.bytesize >= SIMD::MIN_INDEXED
+      {% if (flag?(:x86_64) || flag?(:aarch64)) && !flag?(:interpreted) %}
+        if (suffixes = @suffixes) && path.bytesize <= SuffixIndex::MAX_PATH
+          return suffix_match(suffixes, shapes, method, path)
+        end
+      {% end %}
+      return shape_match(shapes, method, path)
+    end
+    trie_match(method, path)
+  end
+
+  private def walk_payload(method : String, path : String) : T?
+    if (shapes = @shapes) && path.bytesize >= SIMD::MIN_INDEXED
+      {% if (flag?(:x86_64) || flag?(:aarch64)) && !flag?(:interpreted) %}
+        if (suffixes = @suffixes) && path.bytesize <= SuffixIndex::MAX_PATH
+          return suffix_payload(suffixes, shapes, method, path)
+        end
+      {% end %}
+      return shape_payload(shapes, method, path)
+    end
     @root.find_path_payload(path, 0, method)
+  end
+
+  {% if (flag?(:x86_64) || flag?(:aarch64)) && !flag?(:interpreted) %}
+    {% begin %}
+      # A method that yields is always inlined into its caller, so these
+      # decide where the suffix probe lands. x86-64 was tuned with the
+      # probe inline. On ARM64 that costs exact static hits up to 1 ns,
+      # so the probe stays out of the callers that every lookup shares.
+      {% inlining = flag?(:aarch64) ? "NoInline" : "AlwaysInline" %}
+
+      @[{{ inlining.id }}]
+      private def suffix_match(suffixes : SuffixIndex(T), shapes : ShapeIndex(T), method : String, path : String) : CompiledMatch(T)?
+        suffixes.match(method, path) { shape_match(shapes, method, path) }
+      end
+
+      @[{{ inlining.id }}]
+      private def suffix_payload(suffixes : SuffixIndex(T), shapes : ShapeIndex(T), method : String, path : String) : T?
+        suffixes.match_payload(method, path) { shape_payload(shapes, method, path) }
+      end
+    {% end %}
+  {% end %}
+
+  # For tables of /:capture/literal/... routes, the method and the entire
+  # suffix identify the winner. A slash mask locates the end of the
+  # capture. The remaining slashes are part of the key.
+  private class SuffixIndex(T)
+    MAX_PATH = 32
+
+    def self.build(routes : Array(ShapeIndex::Route(T)), skip_static : Bool) : self?
+      entries = Hash(String, Hash(String, Tuple(String, T))).new
+      single_segment_only = false
+      has_static = false
+      routes.each do |route|
+        # Exact static hits have already returned before this lookup.
+        if skip_static && route.static?
+          has_static = true
+          next
+        end
+        unless literal_suffix?(route)
+          # A route requiring another segment cannot compete for /:id/foo.
+          if route.depth > 3 || (route.glob && route.depth == 3)
+            single_segment_only = true
+            next
+          end
+          return
+        end
+
+        # Removing the capture leaves the slash that starts the suffix.
+        # At least the initial slash precedes it, even for an empty value.
+        key = route.key
+        next if key.bytesize >= MAX_PATH
+        paths = entries[route.method] ||= Hash(String, Tuple(String, T)).new
+        # Routes are in trie priority order. Keep the first capture name.
+        paths[key] ||= {route.captures.first[1][0], route.payload}
+      end
+      if single_segment_only
+        # Longer suffixes go through the shape tables in mixed snapshots.
+        entries.each_value { |paths| paths.reject! { |key, _| key.index('/', 1) } }
+        entries.reject! { |_, paths| paths.empty? }
+      end
+      new(StaticIndex(Tuple(String, T)).new(entries), single_segment_only, has_static) unless entries.empty?
+    end
+
+    # We strip one trailing delimiter. A final empty literal would require one.
+    private def self.literal_suffix?(route) : Bool
+      !route.glob && route.depth >= 3 && route.captures.size == 1 &&
+        route.parts[0] == "" && route.parts[1].nil? && route.parts.last != "" && route.indexable?
+    end
+
+    def initialize(@table : StaticIndex(Tuple(String, T)), @single_segment_only : Bool, @has_static : Bool)
+    end
+
+    @[AlwaysInline]
+    private def lookup(method : String, path : String, & : -> NoReturn) : Tuple(String, T, Int32, Bool)?
+      slashes = 0_u32
+      last_escape = -1
+      escaped = false
+      bytes = path.to_unsafe
+      {% if flag?(:x86_64) %}
+        slashes, percents = SIMD.short_masks(path)
+        escaped = percents != 0
+      {% else %}
+        slashes, last_escape = SIMD.short_marks(path)
+        escaped = last_escape >= 0
+      {% end %}
+      yield unless slashes & 1 == 1
+      slashes >>= 1
+      # A zero mask gives 32, past the end of any eligible path.
+      length = slashes.trailing_zeros_count
+      start = length &+ 1
+      size = path.bytesize
+      size &-= 1 if bytes[size &- 1] == PathSegment::SLASH
+      # An escape in the capture is harmless unless a static route could
+      # win after decoding or the scanner could skip the slash itself.
+      if escaped
+        {% if flag?(:x86_64) %}
+          last_escape = 31 &- percents.leading_zeros_count
+        {% end %}
+        yield if @has_static || last_escape &+ 3 > start
+      end
+      if @single_segment_only
+        # Ignore a trailing delimiter, which is already outside size.
+        rest = slashes & (slashes &- 1)
+        yield if rest.trailing_zeros_count &+ 1 < size
+      end
+      return if start >= size
+      suffix = Bytes.new(bytes + start, size &- start, read_only: true)
+      if hit = @table.lookup(method, suffix)
+        {hit[0], hit[1], length, escaped}
+      end
+    end
+
+    @[NoInline]
+    def match(method : String, path : String, &) : CompiledMatch(T)?
+      hit = lookup(method, path) { return yield }
+      return unless hit
+      name, payload, length, escaped = hit
+      params = CompiledParams.new
+      value = escaped ? LuckerRouter::PathReader.decode_range(path, 1, length) : CompiledParams.copy_value(path.to_unsafe + 1, length)
+      params.record({name, 0}, value)
+      CompiledMatch(T).new(payload, params)
+    end
+
+    @[NoInline]
+    def match_payload(method : String, path : String, &) : T?
+      hit = lookup(method, path) { return yield }
+      hit[1] if hit
+    end
+  end
+
+  private def trie_match(method : String, path : String) : CompiledMatch(T)?
+    # A successful terminal initializes the buffer before captures are
+    # recorded while unwinding. A miss never needs to initialize it.
+    captures = uninitialized CompiledParams
+    payload = @root.find_path_match(path, 0, method, pointerof(captures))
+    CompiledMatch(T).new(payload, captures) if payload
+  end
+
+  # Out of line: inlined into `match`, their frames would be set up before
+  # the static index probe and slow exact static hits.
+  @[NoInline]
+  private def shape_match(shapes : ShapeIndex(T), method : String, path : String) : CompiledMatch(T)?
+    bounds = uninitialized ShapeIndex::Bounds
+    escaped = 0_u64
+    entry = shapes.find(@kernel, path, method, bounds.to_unsafe, pointerof(escaped))
+    return trie_match(method, path) if entry.address == ShapeIndex::UNDECIDED
+    return if entry.null?
+    captures = uninitialized CompiledParams
+    shapes.capture(pointerof(captures), entry.value.route, path, bounds.to_unsafe, escaped)
+    CompiledMatch(T).new(entry.value.payload, captures)
+  end
+
+  @[NoInline]
+  private def shape_payload(shapes : ShapeIndex(T), method : String, path : String) : T?
+    bounds = uninitialized ShapeIndex::Bounds
+    escaped = 0_u64
+    entry = shapes.find(@kernel, path, method, bounds.to_unsafe, pointerof(escaped))
+    return @root.find_path_payload(path, 0, method) if entry.address == ShapeIndex::UNDECIDED
+    return if entry.null?
+    entry.value.payload
   end
 
   @[AlwaysInline]
   private def static_payload(method : String, path : String) : T?
-    @static_routes.try(&.[method]?).try(&.[path]?)
+    @static.lookup(method, path)
   end
 
   private class Node(T)
@@ -93,6 +293,8 @@ class LuckyRouter::CompiledMatcher(T)
     @capture_layout : Layout?
     @has_children : Bool
     getter methods : Array(String)
+    @static_children = [] of Tuple(String, Node(T))
+    @dynamic_children = [] of Tuple(Slot, Node(T))
 
     def initialize(fragment : Fragment(T), capture_slots = [] of Slot)
       # Collapse runs with no terminal, dynamic sibling, or glob. Such nodes
@@ -128,6 +330,7 @@ class LuckyRouter::CompiledMatcher(T)
       end
       return false if statics.empty?
 
+      @static_children = statics
       if statics.size <= STATIC_SCAN_LIMIT
         @static_list = statics
       else
@@ -143,6 +346,7 @@ class LuckyRouter::CompiledMatcher(T)
       fragment.dynamic_parts.each do |child|
         slots, slot = add_capture(capture_slots, child.path_part.name)
         node = Node(T).new(child, slots)
+        @dynamic_children << {slot, node}
         node.methods.each do |method|
           (dynamics[method] ||= [] of Tuple(Slot, Node(T))) << {slot, node}
         end
@@ -169,11 +373,47 @@ class LuckyRouter::CompiledMatcher(T)
       !prefix.last.empty? && prefix.none? { |literal| literal.includes?('/') || literal.includes?('%') }
     end
 
+    # Whether this subtree has a dynamic child or a glob.
+    def branches? : Bool
+      !@dynamics.nil? || !@glob.nil? || @static_children.any? { |_, node| node.branches? }
+    end
+
+    # Lists every route below this node in the order the walk prefers them:
+    # static children, then dynamic children as inserted, then the glob.
+    # A falsey payload is no match to the walk, so it is no route here.
+    def collect_routes(parts : Array(String?), slots : Array(Slot), routes : Array(ShapeIndex::Route(T)), literals : Set(String)) : Nil
+      depth = parts.size
+      @prefix.try &.each { |literal| parts << literal }
+      @prefix.try &.each { |literal| literals << literal }
+      @payloads.each do |method, payload|
+        routes << ShapeIndex::Route(T).new(parts.dup, slots.dup, nil, method, payload, @capture_layout) if payload
+      end
+      @static_children.each do |literal, node|
+        parts << literal
+        literals << literal
+        node.collect_routes(parts, slots, routes, literals)
+        parts.pop
+      end
+      @dynamic_children.each do |slot, node|
+        parts << nil
+        slots << slot
+        node.collect_routes(parts, slots, routes, literals)
+        slots.pop
+        parts.pop
+      end
+      if glob = @glob
+        glob[1].each do |method, payload|
+          routes << ShapeIndex::Route(T).new(parts.dup, slots.dup, glob[0], method, payload, glob[2]) if payload
+        end
+      end
+      parts.truncate(0, depth)
+    end
+
     @[AlwaysInline]
     private def static_child(pointer : UInt8*, length : Int32) : Node(T)?
       if list = @static_list
         list.each do |literal, node|
-          return node if literal.bytesize == length && PathSegment.same_bytes?(literal.to_unsafe, pointer, length)
+          return node if literal.bytesize == length && PathSegment.same_literal?(literal.to_unsafe, pointer, length)
         end
         nil
       elsif table = @static_table
@@ -224,7 +464,7 @@ class LuckyRouter::CompiledMatcher(T)
           length = joined.bytesize
           stop = offset &+ length
           size = path.bytesize
-          if stop <= size && PathSegment.same_bytes?(path.to_unsafe + offset, joined.to_unsafe, length) && (stop == size || path.to_unsafe[stop] == PathSegment::SLASH)
+          if stop <= size && PathSegment.same_literal?(path.to_unsafe + offset, joined.to_unsafe, length) && (stop == size || path.to_unsafe[stop] == PathSegment::SLASH)
             offset = stop &+ 1
             segment_data = nil
             joined_match = true

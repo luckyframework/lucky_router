@@ -79,6 +79,22 @@ struct LuckyRouter::PathSegment
     true
   end
 
+  # Compiled walks compare their literals here. From 64 bytes libc wins: it
+  # selects the widest vector comparison the CPU supports.
+  @[AlwaysInline]
+  def self.same_literal?(left : UInt8*, right : UInt8*, length : Int32) : Bool
+    length >= LONG ? same_long?(left, right, length) : same_bytes?(left, right, length)
+  end
+
+  LONG = 64
+
+  # Out of line, so that callers comparing short literals keep their values
+  # in registers.
+  @[NoInline]
+  def self.same_long?(left : UInt8*, right : UInt8*, length : Int32) : Bool
+    left.memcmp(right, length).zero?
+  end
+
   @[AlwaysInline]
   private def self.read_word(pointer : UInt8*) : UInt64
     word = uninitialized UInt64
@@ -98,25 +114,29 @@ struct LuckyRouter::PathSegment
   end
 
   def self.glob_value(path : String, offset : Int32) : String
-    bytes = path.to_slice
-    suffix_length = bytes.size - offset
-    if bytes[offset, suffix_length].includes?(PERCENT)
-      # A malformed escape can skip a slash in PathReader's scanner. Only
-      # discard a final slash when the scanner actually sees that delimiter.
-      index = offset
-      while index < bytes.size
-        if bytes[index] == PERCENT
-          index += 3
-        else
-          suffix_length -= 1 if index == bytes.size - 1 && bytes[index] == SLASH
-          index += 1
-        end
-      end
-      LuckerRouter::PathReader.decode_range(path, offset, suffix_length)
+    suffix = path.to_slice + offset
+    length = suffix.size
+    length -= 1 if suffix.last? == SLASH && trailing_delimiter?(suffix)
+    if suffix.includes?(PERCENT)
+      LuckerRouter::PathReader.decode_range(path, offset, length)
     else
-      suffix_length -= 1 if path.ends_with?('/')
-      path.byte_slice(offset, suffix_length)
+      path.byte_slice(offset, length)
     end
+  end
+
+  # Only a percent in the two bytes before a final slash can hide it
+  # from the segment scanner. In that case replay the scan because an
+  # earlier malformed escape might itself have skipped that percent.
+  private def self.trailing_delimiter?(suffix : Bytes) : Bool
+    last = suffix.size - 1
+    return true unless (last >= 1 && suffix[last - 1] == PERCENT) ||
+                       (last >= 2 && suffix[last - 2] == PERCENT)
+
+    index = 0
+    while index < last
+      index += suffix[index] == PERCENT ? 3 : 1
+    end
+    index == last
   end
 end
 

@@ -34,30 +34,36 @@ struct LuckerRouter::PathReader
   def self.decode_range(path : String, offset : Int32, length : Int32) : String
     return "" if length.zero?
 
+    String.new(length) do |buffer|
+      {decode_range(path, offset, length, buffer), 0}
+    end
+  end
+
+  # Decodes into `buffer`, which must hold `length` bytes, and returns the
+  # number of bytes written.
+  def self.decode_range(path : String, offset : Int32, length : Int32, buffer : UInt8*) : Int32
     bytes = path.to_slice
     limit = offset + length
-    String.new(length) do |buffer|
-      written = 0
-      index = offset
-      while index < limit
-        byte = bytes[index]
-        if byte == '%'.ord && index + 2 < limit
-          high = hex_value(bytes[index + 1])
-          low = hex_value(bytes[index + 2])
-          if high >= 0 && low >= 0
-            buffer[written] = (high * 16 + low).to_u8
-            written += 1
-            index += 3
-            next
-          end
+    written = 0
+    index = offset
+    while index < limit
+      byte = bytes[index]
+      if byte == '%'.ord && index + 2 < limit
+        high = hex_value(bytes[index + 1])
+        low = hex_value(bytes[index + 2])
+        if high >= 0 && low >= 0
+          buffer[written] = (high * 16 + low).to_u8
+          written += 1
+          index += 3
+          next
         end
-        # Output never exceeds the input length, including malformed escapes.
-        buffer[written] = byte
-        written += 1
-        index += 1
       end
-      {written, 0}
+      # Output never exceeds the input length, including malformed escapes.
+      buffer[written] = byte
+      written += 1
+      index += 1
     end
+    written
   end
 
   private def self.hex_value(byte : UInt8) : Int32
