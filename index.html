@@ -77,11 +77,6 @@
       
         <ul>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/ByteHash" data-name="luckyrouter::bytehash">
-      <a href="LuckyRouter/ByteHash.html">ByteHash</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
       <a href="LuckyRouter/CompiledMatch.html">CompiledMatch</a>
       
@@ -142,11 +137,6 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/MethodMap" data-name="luckyrouter::methodmap(v)">
-      <a href="LuckyRouter/MethodMap.html">MethodMap</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/NoMatch" data-name="luckyrouter::nomatch">
       <a href="LuckyRouter/NoMatch.html">NoMatch</a>
       
@@ -167,8 +157,18 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/StaticTable" data-name="luckyrouter::statictable(v)">
-      <a href="LuckyRouter/StaticTable.html">StaticTable</a>
+  <li class="parent " data-id="lucky_router/LuckyRouter/SIMD" data-name="luckyrouter::simd">
+      <a href="LuckyRouter/SIMD.html">SIMD</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/SIMD/Tier" data-name="luckyrouter::simd::tier">
+      <a href="LuckyRouter/SIMD/Tier.html">Tier</a>
+      
+    </li>
+  
+</ul>
+
       
     </li>
   
@@ -247,17 +247,20 @@ match.params[<span class="s">&quot;missing&quot;</span>]?  <span class="c"># nil
 match.params.to_h         <span class="c"># {&quot;id&quot; =&gt; &quot;1&quot;}</span>
 compiled.match_payload(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/users&quot;</span>) <span class="c"># :index</span></code></pre>
 <p>Compiled lookups return a <code>CompiledMatch</code> with read-only <code>CompiledParams</code>.
-Parameters support hash-style lookup, <code>fetch</code>, and iteration. Up to two
-captures fit in the result itself. Larger sets share the compiled route's
-name index. Use <code>params.to_h</code> when an API requires a <code>Hash(<a href="String.html">String</a>, <a href="String.html">String</a>)</code>
-or you need a mutable copy.</p>
-<p>Snapshots index exact static paths in one flat byte table per request method,
-compress literal prefixes into single comparisons, probe wide static levels
-through the same kind of table, and exclude dynamic siblings that cannot handle
-the requested method. They preserve route
-precedence, capture names, optional arguments, globs, URI decoding, and trailing
-slash behavior. Compilation takes extra time and memory; the original matcher
-keeps its live route tree and has no static-index lookup overhead.</p>
+Parameters support hash-style lookup, <code>fetch</code>, and iteration. Some matches
+copy a value only when it is first read, and keep the request path (at most
+255 bytes) until then. These are matches on an unescaped indexed path with
+two distinct parameters, one of which may be a glob, or with more than two
+and no glob. Reading <code>size</code>, <code>keys</code> or <code>has_key?</code> never copies values. Use
+<code>params.to_h</code> when an API requires a <code>Hash(<a href="String.html">String</a>, <a href="String.html">String</a>)</code> or you need a
+mutable copy.</p>
+<p>Snapshots index the exact static paths of every request method in one flat
+byte table, compress literal prefixes into single comparisons, probe wide
+static levels through the same kind of table, and exclude dynamic siblings
+that cannot handle the requested method. They preserve route precedence,
+capture names, optional arguments, globs, URI decoding, and trailing slash
+behavior. Compilation takes extra time and memory; the original matcher keeps
+its live route tree and has no static-index lookup overhead.</p>
 <p>A snapshot retains the routes and payload references present when it was built.
 Call <code>router.compile</code> again after adding routes or mutating the public fragment
 containers. Updating a payload object's contents is visible through either
@@ -266,6 +269,17 @@ matcher because the payload object is shared.</p>
 to avoid a duplicate index and its probe. All routes, including static and
 encoded static paths, remain available through the compact trie. The default
 keeps the exact static index enabled.</p>
+<p>A snapshot also picks a SIMD kernel for the CPU it is running on (SSE2, AVX2
+or AVX-512 on x86-64, NEON on ARM64) and uses it to find every segment
+boundary of a request path in one pass. Knowing them, a lookup does not walk
+the route tree: routes are grouped by shape (segment count and which segments
+are dynamic), and one hash of the path's static segments and one table probe
+decide a whole group. Results are the same on every tier, and the same as the
+live router's. Other architectures, paths over 255 bytes or 64 segments, and
+route tables with many shapes for one segment count use the scalar walk. Set
+<code>LUCKY_ROUTER_SIMD=scalar</code> (or <code>sse2</code>, <code>avx2</code> on x86-64) to cap the tier for a
+process, or pass <code>router.compile(simd: :scalar)</code> for one snapshot;
+<code>snapshot.simd</code> reports the tier in use.</p>
 <p>See <a href="benchmarks/README.md">performance measurements and tradeoffs</a> for the
 benchmark commands and the alternatives evaluated.</p>
 <h2><a id="contributing" class="anchor" href="#contributing">

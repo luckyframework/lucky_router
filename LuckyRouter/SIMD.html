@@ -14,7 +14,7 @@
 <script type="text/javascript" src="../js/doc.js"></script>
 
   <meta name="repository-name" content="lucky_router">
-  <title>LuckyRouter::ByteHash - lucky_router main</title>
+  <title>LuckyRouter::SIMD - lucky_router main</title>
   <script type="text/javascript">
     CrystalDocs.base_path = "../";
   </script>
@@ -77,11 +77,6 @@
       
         <ul>
   
-  <li class=" current" data-id="lucky_router/LuckyRouter/ByteHash" data-name="luckyrouter::bytehash">
-      <a href="../LuckyRouter/ByteHash.html">ByteHash</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
       <a href="../LuckyRouter/CompiledMatch.html">CompiledMatch</a>
       
@@ -142,11 +137,6 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/MethodMap" data-name="luckyrouter::methodmap(v)">
-      <a href="../LuckyRouter/MethodMap.html">MethodMap</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/NoMatch" data-name="luckyrouter::nomatch">
       <a href="../LuckyRouter/NoMatch.html">NoMatch</a>
       
@@ -167,8 +157,18 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/StaticTable" data-name="luckyrouter::statictable(v)">
-      <a href="../LuckyRouter/StaticTable.html">StaticTable</a>
+  <li class="parent open current" data-id="lucky_router/LuckyRouter/SIMD" data-name="luckyrouter::simd">
+      <a href="../LuckyRouter/SIMD.html">SIMD</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/SIMD/Tier" data-name="luckyrouter::simd::tier">
+      <a href="../LuckyRouter/SIMD/Tier.html">Tier</a>
+      
+    </li>
+  
+</ul>
+
       
     </li>
   
@@ -193,7 +193,7 @@
 
   <span class="kind">
     module
-  </span> LuckyRouter::<wbr>ByteHash
+  </span> LuckyRouter::<wbr>SIMD
 
 </h1>
 
@@ -210,10 +210,16 @@
     Overview
   </h2>
 
-  <p>An unseeded multiply-fold hash over every byte, for tables whose keys are
-fixed when a snapshot is built. Short keys use overlapping reads; longer keys
-fold eight bytes at a time and finish with the final, possibly overlapping,
-word. The length is mixed in so overlapping reads cannot alias across lengths.</p>
+  <p>Vector kernels for compiled snapshots, chosen once from the CPU's features.</p>
+<p>A kernel indexes a request path in one pass: bit <code>n</code> of the index is set
+when byte <code>n</code> is a slash, and the scan reports whether the path contains an
+escape. With every segment boundary known up front, a compiled snapshot
+matches a path against whole routes at once rather than one trie level at a
+time: see <code>ShapeIndex</code>.</p>
+<p>The kernels are inline assembly because Crystal has no vector types. The
+assembler accepts AVX instructions in any function, so a kernel must only be
+reached after <code>detect</code> has confirmed that the CPU and the OS support it.
+NEON is part of the AArch64 baseline and needs no detection.</p>
 
 
 
@@ -240,38 +246,14 @@ word. The length is mixed in so overlapping reads cannot alias across lengths.</
   </h2>
   
     
-      <a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/static_table.cr#L5" target="_blank">
-        lucky_router/static_table.cr
+      <a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/simd.cr#L13" target="_blank">
+        lucky_router/simd.cr
       </a>
     
     <br/>
   
 
 
-
-  
-    <h2>
-      <a id="constant-summary" class="anchor" href="#constant-summary">
-  <svg class="octicon-link" aria-hidden="true">
-    <use href="#octicon-link"/>
-  </svg>
-</a>
-      Constant Summary
-    </h2>
-  
-  <dl>
-    
-      <dt class="entry-const" id="K0">
-        <strong>K0</strong> = <code><span class="n">11400714819323198485_u64</span></code>
-      </dt>
-      
-    
-      <dt class="entry-const" id="K1">
-        <strong>K1</strong> = <code><span class="n">15485907386658061715_u64</span></code>
-      </dt>
-      
-    
-  </dl>
 
 
 
@@ -289,7 +271,23 @@ word. The length is mixed in so overlapping reads cannot alias across lengths.</
   <ul class="list-summary">
     
       <li class="entry-summary">
-        <a href="#hash%28pointer%3APointer%28UInt8%29%2Clength%3AInt32%29%3AUInt64-class-method" class="signature"><strong>.hash</strong>(pointer : Pointer(UInt8), length : Int32) : UInt64</a>
+        <a href="#available%3F%28tier%3ATier%29%3ABool-class-method" class="signature"><strong>.available?</strong>(tier : Tier) : Bool</a>
+        
+          <div class="summary"><p>Whether this CPU and OS can run <code><a href="../LuckyRouter/SIMD.html#tier%3ATier-class-method">.tier</a></code>.</p></div>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#detected%3ATier-class-method" class="signature"><strong>.detected</strong> : Tier</a>
+        
+          <div class="summary"><p>The widest tier this CPU and OS can run.</p></div>
+        
+      </li>
+    
+      <li class="entry-summary">
+        <a href="#tier%3ATier-class-method" class="signature"><strong>.tier</strong> : Tier</a>
+        
+          <div class="summary"><p>The tier new snapshots use: the detected one, unless <code>LUCKY_ROUTER_SIMD</code> names another tier this CPU can run (<code>scalar</code>, <code>sse2</code>, <code>avx2</code>, <code>avx512</code> or <code>neon</code>).</p></div>
         
       </li>
     
@@ -317,18 +315,68 @@ word. The length is mixed in so overlapping reads cannot alias across lengths.</
     Class Method Detail
   </h2>
   
-    <div class="entry-detail" id="hash(pointer:Pointer(UInt8),length:Int32):UInt64-class-method">
+    <div class="entry-detail" id="available?(tier:Tier):Bool-class-method">
       <div class="signature">
         
-        def self.<strong>hash</strong>(pointer : Pointer(UInt8), length : Int32) : UInt64
+        def self.<strong>available?</strong>(tier : <a href="../LuckyRouter/SIMD/Tier.html">Tier</a>) : Bool
 
-        <a class="method-permalink" href="#hash%28pointer%3APointer%28UInt8%29%2Clength%3AInt32%29%3AUInt64-class-method">#</a>
+        <a class="method-permalink" href="#available%3F%28tier%3ATier%29%3ABool-class-method">#</a>
       </div>
+      
+        <div class="doc">
+          
+          <p>Whether this CPU and OS can run <code><a href="../LuckyRouter/SIMD.html#tier%3ATier-class-method">.tier</a></code>. The x86-64 tiers are ordered, so
+each one implies those below it; NEON is the only AArch64 kernel.</p>
+        </div>
       
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/static_table.cr#L10" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/simd.cr#L53" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="detected:Tier-class-method">
+      <div class="signature">
+        
+        def self.<strong>detected</strong> : <a href="../LuckyRouter/SIMD/Tier.html">Tier</a>
+
+        <a class="method-permalink" href="#detected%3ATier-class-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+          <p>The widest tier this CPU and OS can run.</p>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/simd.cr#L41" target="_blank">View source</a>]
+        
+      </div>
+    </div>
+  
+    <div class="entry-detail" id="tier:Tier-class-method">
+      <div class="signature">
+        
+        def self.<strong>tier</strong> : <a href="../LuckyRouter/SIMD/Tier.html">Tier</a>
+
+        <a class="method-permalink" href="#tier%3ATier-class-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+          <p>The tier new snapshots use: the detected one, unless <code>LUCKY_ROUTER_SIMD</code>
+names another tier this CPU can run (<code>scalar</code>, <code>sse2</code>, <code>avx2</code>, <code>avx512</code>
+or <code>neon</code>).</p>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/simd.cr#L46" target="_blank">View source</a>]
         
       </div>
     </div>

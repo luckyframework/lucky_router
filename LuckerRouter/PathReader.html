@@ -77,11 +77,6 @@
       
         <ul>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/ByteHash" data-name="luckyrouter::bytehash">
-      <a href="../LuckyRouter/ByteHash.html">ByteHash</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
       <a href="../LuckyRouter/CompiledMatch.html">CompiledMatch</a>
       
@@ -142,11 +137,6 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/MethodMap" data-name="luckyrouter::methodmap(v)">
-      <a href="../LuckyRouter/MethodMap.html">MethodMap</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/NoMatch" data-name="luckyrouter::nomatch">
       <a href="../LuckyRouter/NoMatch.html">NoMatch</a>
       
@@ -167,8 +157,18 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/StaticTable" data-name="luckyrouter::statictable(v)">
-      <a href="../LuckyRouter/StaticTable.html">StaticTable</a>
+  <li class="parent " data-id="lucky_router/LuckyRouter/SIMD" data-name="luckyrouter::simd">
+      <a href="../LuckyRouter/SIMD.html">SIMD</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/SIMD/Tier" data-name="luckyrouter::simd::tier">
+      <a href="../LuckyRouter/SIMD/Tier.html">Tier</a>
+      
+    </li>
+  
+</ul>
+
       
     </li>
   
@@ -260,7 +260,7 @@ segments it contains.</p>
   </h2>
   
     
-      <a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/path_reader.cr#L20" target="_blank">
+      <a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/path_reader.cr#L20" target="_blank">
         lucky_router/path_reader.cr
       </a>
     
@@ -300,6 +300,13 @@ segments it contains.</p>
     Class Method Summary
   </h2>
   <ul class="list-summary">
+    
+      <li class="entry-summary">
+        <a href="#decode_range%28path%3AString%2Coffset%3AInt32%2Clength%3AInt32%2Cbuffer%3APointer%28UInt8%29%29%3AInt32-class-method" class="signature"><strong>.decode_range</strong>(path : String, offset : Int32, length : Int32, buffer : Pointer(UInt8)) : Int32</a>
+        
+          <div class="summary"><p>Decodes into <code>buffer</code>, which must hold <code>length</code> bytes, and returns the number of bytes written.</p></div>
+        
+      </li>
     
       <li class="entry-summary">
         <a href="#decode_range%28path%3AString%2Coffset%3AInt32%2Clength%3AInt32%29%3AString-class-method" class="signature"><strong>.decode_range</strong>(path : String, offset : Int32, length : Int32) : String</a>
@@ -412,7 +419,7 @@ segments it contains.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/path_reader.cr#L23" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/path_reader.cr#L23" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -428,6 +435,28 @@ segments it contains.</p>
 </a>
     Class Method Detail
   </h2>
+  
+    <div class="entry-detail" id="decode_range(path:String,offset:Int32,length:Int32,buffer:Pointer(UInt8)):Int32-class-method">
+      <div class="signature">
+        
+        def self.<strong>decode_range</strong>(path : <a href="../String.html">String</a>, offset : Int32, length : Int32, buffer : Pointer(UInt8)) : Int32
+
+        <a class="method-permalink" href="#decode_range%28path%3AString%2Coffset%3AInt32%2Clength%3AInt32%2Cbuffer%3APointer%28UInt8%29%29%3AInt32-class-method">#</a>
+      </div>
+      
+        <div class="doc">
+          
+          <p>Decodes into <code>buffer</code>, which must hold <code>length</code> bytes, and returns the
+number of bytes written.</p>
+        </div>
+      
+      <br/>
+      <div>
+        
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/path_reader.cr#L44" target="_blank">View source</a>]
+        
+      </div>
+    </div>
   
     <div class="entry-detail" id="decode_range(path:String,offset:Int32,length:Int32):String-class-method">
       <div class="signature">
@@ -446,7 +475,7 @@ Like URI.decode, invalid escapes and literal '+' characters are preserved.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/path_reader.cr#L34" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/path_reader.cr#L34" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -485,7 +514,7 @@ Like URI.decode, invalid escapes and literal '+' characters are preserved.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/path_reader.cr#L26" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/path_reader.cr#L26" target="_blank">View source</a>]
         
       </div>
     </div>

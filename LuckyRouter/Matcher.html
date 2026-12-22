@@ -77,11 +77,6 @@
       
         <ul>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/ByteHash" data-name="luckyrouter::bytehash">
-      <a href="../LuckyRouter/ByteHash.html">ByteHash</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/CompiledMatch" data-name="luckyrouter::compiledmatch(t)">
       <a href="../LuckyRouter/CompiledMatch.html">CompiledMatch</a>
       
@@ -142,11 +137,6 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/MethodMap" data-name="luckyrouter::methodmap(v)">
-      <a href="../LuckyRouter/MethodMap.html">MethodMap</a>
-      
-    </li>
-  
   <li class=" " data-id="lucky_router/LuckyRouter/NoMatch" data-name="luckyrouter::nomatch">
       <a href="../LuckyRouter/NoMatch.html">NoMatch</a>
       
@@ -167,8 +157,18 @@
       
     </li>
   
-  <li class=" " data-id="lucky_router/LuckyRouter/StaticTable" data-name="luckyrouter::statictable(v)">
-      <a href="../LuckyRouter/StaticTable.html">StaticTable</a>
+  <li class="parent " data-id="lucky_router/LuckyRouter/SIMD" data-name="luckyrouter::simd">
+      <a href="../LuckyRouter/SIMD.html">SIMD</a>
+      
+        <ul>
+  
+  <li class=" " data-id="lucky_router/LuckyRouter/SIMD/Tier" data-name="luckyrouter::simd::tier">
+      <a href="../LuckyRouter/SIMD/Tier.html">Tier</a>
+      
+    </li>
+  
+</ul>
+
       
     </li>
   
@@ -254,7 +254,7 @@ router.match(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/user
   </h2>
   
     
-      <a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L18" target="_blank">
+      <a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L18" target="_blank">
         lucky_router/matcher.cr
       </a>
     
@@ -288,7 +288,7 @@ router.match(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/user
       </li>
     
       <li class="entry-summary">
-        <a href="#compile%28%2A%2Cstatic_index%3ABool%3Dtrue%29%3ACompiledMatcher%28T%29-instance-method" class="signature"><strong>#compile</strong>(*, static_index : Bool = <span class="n">true</span>) : CompiledMatcher(T)</a>
+        <a href="#compile%28%2A%2Cstatic_index%3ABool%3Dtrue%2Csimd%3ASIMD%3A%3ATier%3DSIMD.tier%29%3ACompiledMatcher%28T%29-instance-method" class="signature"><strong>#compile</strong>(*, static_index : Bool = <span class="n">true</span>, simd : SIMD::Tier = <span class="t">SIMD</span>.tier) : CompiledMatcher(T)</a>
         
           <div class="summary"><p>Freeze the current routing structure for optional static indexing and compact traversal.</p></div>
         
@@ -391,17 +391,17 @@ router.match(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/user
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L23" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L23" target="_blank">View source</a>]
         
       </div>
     </div>
   
-    <div class="entry-detail" id="compile(*,static_index:Bool=true):CompiledMatcher(T)-instance-method">
+    <div class="entry-detail" id="compile(*,static_index:Bool=true,simd:SIMD::Tier=SIMD.tier):CompiledMatcher(T)-instance-method">
       <div class="signature">
         
-        def <strong>compile</strong>(*, static_index : Bool = <span class="n">true</span>) : <a href="../LuckyRouter/CompiledMatcher.html">CompiledMatcher</a>(T)
+        def <strong>compile</strong>(*, static_index : Bool = <span class="n">true</span>, simd : <a href="../LuckyRouter/SIMD/Tier.html">SIMD::Tier</a> = <span class="t">SIMD</span>.tier) : <a href="../LuckyRouter/CompiledMatcher.html">CompiledMatcher</a>(T)
 
-        <a class="method-permalink" href="#compile%28%2A%2Cstatic_index%3ABool%3Dtrue%29%3ACompiledMatcher%28T%29-instance-method">#</a>
+        <a class="method-permalink" href="#compile%28%2A%2Cstatic_index%3ABool%3Dtrue%2Csimd%3ASIMD%3A%3ATier%3DSIMD.tier%29%3ACompiledMatcher%28T%29-instance-method">#</a>
       </div>
       
         <div class="doc">
@@ -410,12 +410,16 @@ router.match(<span class="s">&quot;get&quot;</span>, <span class="s">&quot;/user
 compact traversal. Later mutations require creating another snapshot.
 Disable the exact static index when an integrating framework already
 handles those paths. Static routes still match through the compact trie.</p>
+<p><code>simd</code> selects the vector tier that scans request paths. It defaults to
+the widest one this CPU supports, or the one <code>LUCKY_ROUTER_SIMD</code> names. A
+tier the CPU cannot run falls back to that widest one, and <code>:scalar</code> turns
+path indexing off. Every tier returns the same matches.</p>
         </div>
       
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L115" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L120" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -436,7 +440,7 @@ handles those paths. Static routes still match through the compact trie.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L59" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L59" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -452,7 +456,7 @@ handles those paths. Static routes still match through the compact trie.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L102" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L102" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -468,7 +472,7 @@ handles those paths. Static routes still match through the compact trie.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L119" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L124" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -489,7 +493,7 @@ handles those paths. Static routes still match through the compact trie.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L107" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L107" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -505,7 +509,7 @@ handles those paths. Static routes still match through the compact trie.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L21" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L21" target="_blank">View source</a>]
         
       </div>
     </div>
@@ -526,7 +530,7 @@ handles those paths. Static routes still match through the compact trie.</p>
       <br/>
       <div>
         
-          [<a href="https://github.com/luckyframework/lucky_router/blob/71e6f9227fcad323eee97c85c0dd469db1350254/src/lucky_router/matcher.cr#L20" target="_blank">View source</a>]
+          [<a href="https://github.com/luckyframework/lucky_router/blob/bdb077846836cb7e5b60608f8917e02794e06f0a/src/lucky_router/matcher.cr#L20" target="_blank">View source</a>]
         
       </div>
     </div>
