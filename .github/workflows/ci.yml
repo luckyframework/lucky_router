@@ -35,7 +35,7 @@ jobs:
         crystal_version: [latest]
         include:
           - os: ubuntu-latest
-            crystal_version: 1.16.0
+            crystal_version: 1.18.2
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     steps:
