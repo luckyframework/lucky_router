@@ -1,5 +1,5 @@
 name: lucky_router
-version: 0.6.3
+version: 1.0.0
 
 targets:
   benchmark:
@@ -8,7 +8,7 @@ targets:
 authors:
   - Paul Smith <paulcsmith0218@gmail.com>
 
-crystal: ">= 1.16.0"
+crystal: ">= 1.18.2"
 license: MIT
 
 development_dependencies:
